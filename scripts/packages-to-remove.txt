@@ -1,0 +1,312 @@
+# Foyer removal list.
+#
+# One package per line. Lines starting with # are comments.
+# Compiled from the tested, MIT-licensed per-model lists in
+# github.com/Gathin23/cleanyourtv (500+ TV models, 28 brands) and the
+# tvdebloat.com package database, then reduced to the names that appear
+# across many models. Brand sections only match that brand; the common
+# sections match every TV.
+#
+# How to use:
+#   scripts/inventory.sh <serial>            # what is on this TV, sorted
+#   scripts/debloat.sh <list> --dry-run      # what would be removed
+#   TV=<serial> scripts/debloat.sh <list> --rollback rollback.txt
+#
+# debloat.sh refuses protected packages even if a line names one: system
+# core, launchers, tuner and HDMI input services, Netflix, Prime Video,
+# YouTube, YouTube Music, the Play Store and Foyer itself. A missing package
+# is skipped. Comment out anything the household uses.
+#
+# Known traps found in the field. Never add these to a list:
+#   com.tcl.suspension                        kills the Inputs key on TCL
+#   com.mediatek.wwtv.tvcenter                Live TV and HDMI inputs
+#   com.droidlogic.*                          tuner and HDMI on Amlogic
+#   com.mitv.smartpanel                       kills the Menu key on Xiaomi
+#   com.google.android.tungsten.setupwraith   competes for HOME after setup
+#   com.google.android.apps.mediashell        Chromecast built-in
+#   com.google.android.tv.remote.service      phone remote
+#   fusion.android.tv.demo                    Input key on some Vestel sets
+#   any launcher                              replace HOME only after verify.sh
+
+# --- Google extras: ads, recommendations, preloads (every TV) ---
+com.google.android.feedback
+com.google.android.play.games
+com.google.android.videos
+com.google.android.partnersetup
+com.google.android.onetimeinitializer
+com.google.android.tvrecommendations
+com.google.android.leanbacklauncher.recommendations
+com.google.android.syncadapters.calendar
+com.google.android.syncadapters.contacts
+com.google.android.backdrop
+com.google.android.apps.tv.dreamx
+com.google.android.apps.nbu.smartconnect.tv
+com.google.android.tv.bugreportsender
+com.google.android.tvtutorials
+com.google.android.music
+
+# --- Android leftovers with no use on a TV (every TV) ---
+com.android.printspooler
+com.android.camera2
+com.android.gallery3d
+com.android.smspush
+com.android.htmlviewer
+com.android.wallpaperbackup
+com.android.wallpapercropper
+com.android.dreams.basic
+com.android.backupconfirm
+com.android.sharedstoragebackup
+com.android.onetimeinitializer
+com.android.cts.ctsshim
+com.android.cts.priv.ctsshim
+com.android.dynsystem
+com.android.tv.feedbackconsent
+
+# --- Privacy Sandbox: ad and profiling services (every TV) ---
+com.android.adservices.api
+com.android.ondevicepersonalization.services
+com.android.federatedcompute.services
+com.android.healthconnect.controller
+com.android.health.connect.backuprestore
+
+# --- Partner app auto-installers (every TV) ---
+android.autoinstalls.config.google.gtvpai
+com.mediatek.android.leanbacklauncher.partnercustomizer
+com.realtek.leanbacklauncher.partnercustomizer
+com.google.android.leanbacklauncher.partnercustomizer
+
+# --- Content recognition and cross-brand ad tracking ---
+tv.samba.ssm
+tv.samba.ssm.ui
+tv.anoki.acr.anokiacroptin
+com.qterics.da.product
+
+# --- Xiaomi / Redmi: PatchWall, ads, telemetry ---
+com.miui.tv.analytics
+com.xiaomi.statistic
+com.xm.webcontent
+com.xiaomi.mitv.tvmanager
+com.xiaomi.mitv.updateservice
+com.xiaomi.mitv.upgrade
+com.xiaomi.mitv.handbook
+com.xiaomi.mitv.mediaexplorer
+com.xiaomi.mitv.healthdiagnosis
+com.xiaomi.mitv.karaoke.service
+com.xiaomi.mitv.hyper.screensaver
+com.xiaomi.android.tvsetup.partnercustomizer
+com.xiaomi.mimusic2
+com.xiaomi.floatingframe
+com.xiaomi.mitv.res
+com.xiaomi.gamecenter.sdk.service.mibox
+com.mitv.tvhome.michannel
+com.mitv.tvhome.mitvplus
+com.mitv.tvhome.oemtab
+com.mitv.gallery
+com.mitv.videoplayer
+com.mitv.dream
+com.mitv.toolhouse
+com.mitv.cloudcontrol
+com.mitv.tvlock
+com.xiaomo.tv.milegal
+co.sensara.tv.mitv
+co.sensara.tv.mitv.res
+android.autoinstalls.config.xiaomi.amelie
+android.autoinstalls.config.xioami.dangal
+android.autoinstalls.config.xioami.mibox3
+com.xunlei.downloadprovider.hd
+com.netease.cloudmusic.tv
+
+# --- TCL: telemetry, promos, preloads ---
+com.tcl.esticker
+com.tcl.messagebox
+com.tcl.waterfall.overseas
+com.tcl.usercenter
+com.tcl.partnercustomizer
+com.tcl.guard
+com.tcl.tv.tclhome_passive
+com.tcl.smartalexa
+com.tcl.logkit
+com.tcl.ocean.instructions
+com.tcl.bi
+com.tcl.dashboard
+com.tcl.channelplus
+com.tcl.repairguide
+com.tcl.useragreement
+com.tcl.exhibit
+com.tcl.assistant
+com.tcl.t_solo
+com.tcl.copydatatotv
+com.tcl.interactive
+com.tcl.hotelmenu
+com.tcl.ttvs
+com.tcl.overseasappshow
+com.tcl.gamebar
+com.tcl.tvweishi
+com.tcl.notereminder
+com.tcl.browser
+com.tcl.appmarket2
+com.tcl.keyhelp
+android.autoinstalls.config.tcl.device
+
+# --- Sony BRAVIA: demos, promos, support and analytics ---
+com.sony.dtv.da.service
+com.sony.dtv.sonyselect
+com.sony.dtv.multiscreendemo
+com.sony.dtv.smarthelp
+com.sony.dtv.demosupport
+com.sony.dtv.demosystemsupport
+com.sony.dtv.customersupport
+com.sony.dtv.promos
+com.sony.dtv.sonybugreportsys
+com.sony.dtv.bivlinfo
+com.sony.dtv.discovery
+com.sony.dtv.imanual
+com.sony.dtv.sonytab
+com.sony.dtv.osat.music
+com.sony.dtv.b2b.hotelmode
+com.sony.dtv.b2b.vendorprotocol
+com.sonyericsson.idd.agent
+android.autoinstalls.config.sony.bravia
+
+# --- Hisense: ads, store mode, demo, preloads ---
+com.hisense.service.ad
+com.hisense.service.message
+com.hisense.business.ad
+com.hisense.logupload
+com.hisense.hotelmenu
+com.hisense.hitv.das
+com.hisense.platformreport
+com.hisense.electronictutorial
+com.hisense.demonstrate
+com.hisense.storemode
+com.hisense.tv.weather
+com.hisense.tv.videoconference
+com.hisense.tv.videochat.social
+com.hisense.odinbrowser
+com.vt.tv.evservice
+com.vt.storemode
+com.vt.hishow
+com.vt.fte
+com.vt.tv.b2b
+com.vt.alexa
+com.vt.factory
+com.vt.tv.calmanconnector
+com.jamdeo.tv.fte
+com.jamdeo.calendar
+com.jamdeo.screensaver
+net.vidaatv.hisense.android.tv
+com.vidaa.oemtabcontentprovider
+
+# --- Philips / TP Vision: demos, recommendations, logging ---
+org.droidtv.candeebug
+org.droidtv.gel
+org.droidtv.nettvrecommender
+org.droidtv.usagelogger
+org.droidtv.demome
+org.droidtv.nettv.market
+org.droidtv.tv.frameworklogger
+org.droidtv.amazonalexa
+org.droidtv.nettvapps
+org.droidtv.recommendation
+org.droidtv.sticker
+org.droidtv.nettvapp4546
+org.droidtv.nettvapp5326
+org.droidtv.nettvapp5512
+org.droidtv.nettvapp1814
+org.droidtv.nettvregistration
+org.droidtv.twittershare
+org.droidtv.astrahdplus
+org.droidtv.android.fitness
+tv.inscape.tvclient.inscapeacr
+
+# --- Sharp, Skyworth, Coocaa: the shared smartdevice / tianci stack ---
+com.smartdevice.recordactivation
+com.smartdevice.myapp
+com.smartdevice.dailymanage
+com.smartdevice.aftersale
+com.smartdevice.leanbacklauncher.customizer
+com.smartdevice.recommendation
+com.smartdevice.epopplayer
+com.smartdevice.dtv.icast
+umc.com.emanual
+com.tianci.ad
+com.tianci.push
+com.tianci.autoinstaller
+com.tianci.appstore
+com.skyworth.aisense
+com.skyworth.angel.voice
+com.coocaa.app_browser
+com.coocaa.demonow.lightining
+com.coocaa.educate
+com.coocaa.guide
+com.coocaa.lifeassistant
+com.coocaa.messageprovider
+com.coocaa.miitee.guard
+com.coocaa.os.customerservice
+com.coocaa.os.thememanager
+com.coocaa.playtvskill
+com.coocaa.screensaver
+com.coocaa.sport
+com.coocaa.sysreport
+com.coocaa.teampresent
+com.coocaa.theme_package_ccos_nine
+com.coocaa.theme_package_ccos_seven
+com.coocaa.theme_package_starry_night
+com.coocaa.theme_world_cup
+com.coocaa.tvmanager
+com.coocaa.tvpi
+com.dstv.ad1
+com.itwgame.mota.nearme.gamecenter
+
+# --- XGIMI projectors ---
+com.xgimi.bugreportsender
+com.xgimi.doubanfm
+com.xgimi.minitvfactory
+com.xgimi.atvwifiverify
+com.xgimi.datareporter
+com.xgimi.atmosphere
+
+# --- Panasonic ---
+com.mstar.android.tv.disclaimercustomization
+
+# --- Haier ---
+com.haierubic.usmartdevice
+com.haier.apps
+com.haier.tvhousekeeper
+com.haier.oemtabprovider
+
+# --- NVIDIA SHIELD ---
+com.nvidia.stats
+com.nvidia.feedback
+com.nvidia.tegrazone3
+com.nvidia.shieldbeta
+com.nvidia.shield.beta
+com.nvidia.shield.welcome
+com.nvidia.shield.registration
+com.nvidia.inputviewer
+com.nvidia.factorysyschecker
+com.nvidia.factorybundling
+com.nvidia.diagtools
+android.autoinstalls.config.nvidia
+
+# --- OnePlus TV ---
+com.oneplus.tv.userguide
+
+# --- Jio set-top box ---
+com.jio.adc.aka
+com.jio.adc.embedded
+com.jio.appoptimizer
+com.jio.backgroundscheduler
+com.jio.bioscopecontentservice
+com.jio.screensaver
+com.jio.smartmemorymanager
+com.jio.stb.remotediagnose
+com.jio.stbadservice
+com.jio.store
+com.jio.systemstats
+com.jiostb.inactivitytimer
+com.rjil.podlogservice
+com.aksys.jiogamepad
+
+# --- Vestel and other ODM preloads ---
+com.vewd.core.service
