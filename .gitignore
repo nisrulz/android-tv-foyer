@@ -1,0 +1,46 @@
+# macOS
+.DS_Store
+
+# Android build output
+app/classes/
+app/classes.old.*/
+app/dexout/
+app/base.apk
+app/unaligned.apk
+app/aligned.apk
+app/*.apk.idsig
+app/*.idsig
+
+# Keystores and certificates: never commit these
+*.keystore
+*.jks
+*.p12
+*.pem
+*.crt
+*.key
+
+# Local SDK paths and local settings
+local.properties
+.env
+.env.*
+
+# Editor
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# Test output
+*.log
+screenshots/
+*.png
+!app/assets/icon-192.png
+!app/assets/icon-512.png
+!app/assets/apple-touch-icon.png
+
+# Local scratch
+.trash/
+
+# Agent skill installs
+skills-lock.json
+.agents/
