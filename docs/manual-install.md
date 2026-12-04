@@ -22,6 +22,16 @@ brew install --cask android-platform-tools
 
 On Linux, `adb connect <ip>:5555` works directly. The macOS proxy below is only for the macOS local-network gate.
 
+## Compatibility
+
+One APK covers every supported TV. It has no native code, so ARM, ARM64, x86 and x86_64 run the same file.
+
+- Android 7 (API 24) and newer.
+- Android TV and Google TV. Not Amazon Fire OS.
+- A TV that allows adb over the network. Operator-locked boxes that block adb cannot be changed.
+
+Need a different package id? Change `package` in every `.kt` file and in `AndroidManifest.xml`, then rebuild with `app/build.sh`.
+
 ## 1. Find the TV
 
 ```bash

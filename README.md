@@ -14,6 +14,7 @@ No account. No cloud. No analytics. Nothing leaves your network.
 - **Photos from a phone.** Scan the QR on the TV, pick photos, watch the progress.
 - **Debloat.** Removes vendor tracking and ads. Every removal has a rollback.
 - **Tiny.** About 70 KB. Kotlin. No Gradle, no AndroidX, no background services.
+- **One APK for every supported TV.** No native code, so ARM and x86 both run the same file.
 
 ## What you need
 

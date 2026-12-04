@@ -20,6 +20,8 @@ metadata:
 
 Foyer is a ~70 KB home screen replacement, written in Kotlin and built with `aapt2`/`kotlinc`/R8 only. It shows a photo slideshow as the wallpaper, a clock, one row of apps, and serves a phone page on the LAN for uploads. No Gradle, no AndroidX, no network calls off the LAN.
 
+One APK covers every supported TV. It has no native code, so ARM and x86 run the same file. It starts at Android 7 (API 24).
+
 ## Use this when
 
 - The TV home screen is slow, shows ads, or pushes recommendations.
@@ -30,6 +32,8 @@ Foyer is a ~70 KB home screen replacement, written in Kotlin and built with `aap
 ## Do not use this when
 
 - The TV has no developer options or cannot run adb (some operator-locked boxes).
+- The TV runs Android 6 or older. The APK starts at Android 7 (API 24).
+- The TV runs Amazon Fire OS. It is not Android TV, and this skill does not test it.
 - The user only wants to hide one app: that is a settings change, not a launcher.
 - The device is a phone or a tablet.
 
