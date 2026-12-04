@@ -1,0 +1,232 @@
+---
+name: android-tv-foyer
+description: Turns an Android TV into a fast, ad-free photo-frame launcher with a phone-managed slideshow, and debloats the TV on the way. Use when someone wants to replace a slow or ad-filled Android TV home screen (Xiaomi/Mi TV, TCL, Sony, Hisense, Philips, Android TV or Google TV), remove vendor bloat and tracking, show a family photo slideshow as the wallpaper, upload photos from a phone over Wi-Fi, or build a small kiosk-style home app without Gradle.
+metadata:
+  author: Nishant Srivastava
+  last-updated: '2026-12-04'
+  keywords:
+  - android tv
+  - google tv
+  - debloat
+  - custom launcher
+  - photo frame
+  - slideshow
+  - adb over wifi
+  - qr code
+  - http file server
+---
+
+# Android TV Foyer
+
+Foyer is a ~70 KB home screen replacement, written in Kotlin and built with `aapt2`/`kotlinc`/R8 only. It shows a photo slideshow as the wallpaper, a clock, one row of apps, and serves a phone page on the LAN for uploads. No Gradle, no AndroidX, no network calls off the LAN.
+
+## Use this when
+
+- The TV home screen is slow, shows ads, or pushes recommendations.
+- The household wants a photo frame instead of a menu.
+- The TV must keep Netflix, Prime, YouTube and the Play Store.
+- Photos are managed from a phone or laptop, with no account and no cloud.
+
+## Do not use this when
+
+- The TV has no developer options or cannot run adb (some operator-locked boxes).
+- The user only wants to hide one app: that is a settings change, not a launcher.
+- The device is a phone or a tablet.
+
+## Entry points
+
+All scripts take a serial such as `192.168.0.10:5555`, or `127.0.0.1:6555` when the macOS proxy is in use. `TV=<serial>` works too.
+
+| Task | Command |
+| --- | --- |
+| Find the TV on the LAN | `scripts/find-tv.sh` |
+| Diagnose anything | `scripts/doctor.sh <serial>` |
+| Classify installed packages | `scripts/inventory.sh <serial>` |
+| Build, install, verify | `scripts/install.sh <serial> --build` |
+| Re-check after a change | `scripts/verify.sh <serial>` |
+| Remove packages, with rollback | `TV=<serial> scripts/debloat.sh list.txt --rollback rollback.txt` |
+| Preview a removal list | `scripts/debloat.sh list.txt --dry-run` |
+| Undo a debloat | `TV=<serial> scripts/restore.sh rollback.txt` |
+| macOS adb workaround | `scripts/adbproxy.sh <TV_IP>` then `adb connect 127.0.0.1:6555` |
+
+Every script stops at the first hard error and prints the next command. `doctor.sh` exits 0 only when all hard checks pass.
+
+## Ground rules
+
+1. Never remove a package the user did not approve.
+2. Never remove the stock HOME before the replacement runs on screen.
+3. Every removal goes into a rollback file at the moment it happens.
+4. Prove the result with `verify.sh` and a screenshot, not by reasoning.
+5. Change one thing, then verify. Two changes at once make the failure ambiguous.
+6. Find the TV yourself. Ask for an address only when `find-tv.sh` fails.
+7. Never ask about the usual apps. Netflix, Prime Video, YouTube, YouTube Music, the Play Store and Foyer itself always stay.
+
+## Workflow
+
+### 1. Find and connect
+
+The TV side is the only manual step. On the TV: Settings -> About -> tap the build number seven times -> Developer options -> enable USB debugging **and** network debugging.
+
+```bash
+scripts/find-tv.sh              # scans the LAN, prints serials and models
+adb devices -l                  # expect "device"
+scripts/doctor.sh <serial>      # full host and device report
+```
+
+`find-tv.sh` also reports a TV that serves the photo page but has adb closed. If the scan finds nothing, check the Wi-Fi (guest networks isolate clients), then ask the user for the address. Android 11+ shows a wireless debugging port; use `adb pair` first.
+
+USB will not work: TV USB-A is a host port and laptops are hosts too. Do not spend time on it.
+
+### 2. Inspect, then ask
+
+```bash
+scripts/inventory.sh <serial>
+```
+
+It sorts every package into five groups:
+
+- **Keep** - the usual apps and Foyer. Never ask, never remove.
+- **Stock home** - the current launcher. Remove only after `verify.sh` passes.
+- **Ask the user** - apps with no known name. This is the only list to discuss.
+- **Known bloat** - names from `packages-to-remove.txt` or a telemetry pattern.
+- **Core** - system and Google plumbing. Never touched.
+
+Ask one question about the unknown list: "Do any of these need to stay?" Everything not named stays. Do not present a menu of four options and do not ask about streaming apps that are already on the keep list.
+
+Raw checks, if a package needs a closer look:
+
+```bash
+adb -s <serial> shell pm list packages -f        # system vs data
+adb -s <serial> shell pm list packages -3
+adb -s <serial> shell ps -A -o RSS,NAME | sort -rn | head -15
+adb -s <serial> shell wm size
+adb -s <serial> shell wm density
+adb -s <serial> shell getprop ro.build.version.sdk
+```
+
+Never remove: `android`, `com.android.systemui`, `com.android.tv.settings`, `com.android.providers.*`, `com.android.bluetooth`, the TV input framework, the vendor's core service, `gms`/`gsf`/`vending` if the Play Store is wanted, `com.google.android.apps.mediashell`, the keyboard, TTS, WebView. `debloat.sh` refuses these even if the list names them.
+
+`debloat.sh` also refuses a package that is not installed, and stops before changing anything if the list contains a protected name.
+
+### 3. Debloat
+
+```bash
+cp scripts/packages-to-remove.txt /tmp/list.txt   # delete the lines the user keeps
+scripts/debloat.sh /tmp/list.txt --dry-run
+TV=<serial> scripts/debloat.sh /tmp/list.txt --rollback rollback.txt
+adb -s <serial> reboot
+```
+
+The list covers the common brands. Packages that are not installed are skipped, so one list serves every TV. Only the lines the user agreed to lose go in the final list. Show the `--dry-run` plan before the real run.
+
+`pm uninstall --user 0` is reversible with `cmd package install-existing`. It frees storage and leaves the system image alone. "not installed for 0" means it was already gone.
+
+### 4. Install
+
+```bash
+scripts/install.sh <serial> --build
+```
+
+That builds with `app/build.sh`, installs, grants storage access (legacy permissions, or All files access on Android 11+), sets HOME, and runs `verify.sh`. If HOME does not change, the script prints the reversible fix: `pm uninstall --user 0 <stock.launcher>`.
+
+Requirements to build: JDK 17+, Kotlin 2.x, Android SDK build-tools 36 (34 crashes `d8` on JDK 21), a platform jar (android-37 and up), `zip`, and `~/.android/debug.keystore`. The SDK path defaults to `~/Library/Android/sdk` on macOS and `~/Android/Sdk` on Linux; set `ANDROID_SDK` for another path. The app targets Android 16 (API 36) and runs on Android 7 (API 24) and up.
+
+### 5. Verify
+
+```bash
+scripts/verify.sh <serial>
+adb -s <serial> exec-out screencap -p > home.png
+```
+
+Look at the screenshot. A passing `verify.sh` with a broken screen means the layout needs a change, not the plumbing.
+
+### 6. Hand over
+
+Open the gear on the TV. It shows one large QR code, the LAN address in orange, and the photo count. Scan it, or type the address on a laptop. The page is `http://<tv-ip>:<port>` on plain HTTP.
+
+## Failure routing
+
+Run `scripts/doctor.sh <serial>` first. It names the failing layer. If the cause is not obvious, read the matching entry in `references/troubleshooting.md`.
+
+| Symptom | First action |
+| --- | --- |
+| `adb devices` empty | `scripts/find-tv.sh`. Network debugging off, or the wrong subnet. |
+| `No route to host`, but `nc` connects | macOS Local Network gate. `scripts/adbproxy.sh`, then `adb connect 127.0.0.1:6555`. |
+| Device offline after reboot | `adb connect <serial>` again. The proxy must still run. |
+| `d8` throws `NullPointerException` | build-tools 34. Use 36. |
+| `set-home-activity` prints Success, home unchanged | Remove the stock launcher for user 0. Reverse with `install-existing`. |
+| Launcher opens, no wallpaper | Storage access missing (All files access on Android 11+), or an empty selection. |
+| QR will not scan | Format bits were not reserved before data placement. See entry 8. |
+| Labels clipped in the app row | Row height below the text budget. Raise it, do not shrink the label. |
+| App row cut at the edges on focus | Resting scale must be 0.94 and parents need `clipChildren(false)`. |
+| Page shows stale photos | `Cache-Control: no-store` is set; force one refresh. |
+| Phone shows "Not secure" | Expected on plain HTTP. Do not add a private CA; see entry 16b. |
+| Slideshow opens over the QR screen | `PhotoServer.holdSlideshow` is not set. Entry 19. |
+| Portrait photo cropped or rotated | Scale type must be chosen per bitmap. Entry 20. |
+| Choppy remote keys in the slideshow | Key press must swap instantly; only the timed advance fades. Entry 27. |
+| Page looks wrong on a laptop | Two-column layout starts at 820 px. Entry 24. |
+| Server not reachable though the TV is online | Port collision or a dead server. `doctor.sh` probes 8488+ and prints the port. |
+
+## Web contract
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/` | Page from `app/assets/index.html`, with `__TITLE__`, `__CREDIT__`, `__URL__` filled |
+| GET | `/photos.json` | `[{"name":"...","selected":true}]` |
+| GET | `/thumb?name=` | 560 px JPEG |
+| GET | `/count` | Number of photos |
+| GET | `/settings.json` | `{"idle_ms":60000}` |
+| GET | `/manifest.webmanifest` | Name and icons for "Add to Home screen" |
+| GET | `/icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png` | Icons |
+| POST | `/upload?name=` | Raw body, max 30 MB |
+| POST | `/select?name=&on=0\|1` | Include or exclude |
+| POST | `/delete?name=` | Delete the file and forget it |
+| POST | `/idle?ms=` | Auto-slideshow timeout, `0` off |
+
+Server facts worth keeping:
+
+- Plain `ServerSocket`, four workers, one request per connection. No HTTPS: a hand-installed CA does not clear the warning in Chrome for Android.
+- Port starts at 8488, then walks up if taken, and is saved in prefs as `port` so the address never moves.
+- Four launch counters per app in prefs sort the app row by use.
+- Uploads stream to `/sdcard/Pictures/Slideshow/`. Scanned folders: `Pictures`, `DCIM`, `Download`.
+- The page follows the system theme on a first visit, then remembers the choice in `localStorage`.
+
+## Design rules that must not regress
+
+Each one was a round of feedback. Change them only with a screenshot to prove the result.
+
+1. **The wallpaper is the product.** One bottom row, horizontal scroll only, `max(19% of panel, dp(72))` tall.
+2. **The row learns.** Sort by launch count, then label. Play Store and Settings stay at the far end.
+3. **Focus does not resize past the resting size.** Idle 0.94, focus 1.0, `clipChildren(false)` on every parent in the chain.
+4. **The clock has no card.** A blurred copy of the wallpaper corner, masked by two linear alpha gradients. No rectangle.
+5. **Top buttons are transparent.** Equal size, zero padding, rounded-square highlight only on focus.
+6. **Settings gets a tile.** After the stock launcher is gone, nothing else exposes the system settings app.
+7. **Labels get room.** Budget icon plus label plus padding, and set `includeFontPadding(false)`.
+8. **Landscape fills, portrait is letterboxed.** `CENTER_CROP` versus `FIT_CENTER`, chosen per bitmap. Never rotate.
+9. **The QR screen is one big code plus the URL in text.** A laptop cannot scan.
+10. **The QR screen holds the idle timer.** `holdSlideshow` in `onResume`, cleared in `onPause`.
+11. **Sizes come from the panel, not from a model.** `scale = heightPx / 720`, clamped 0.8-2.0.
+
+## Files
+
+| Path | What it is |
+| --- | --- |
+| `app/src/` | Seven Kotlin classes: `MainActivity`, `SlideshowActivity`, `SendActivity`, `PhotoServer`, `PhotoStore`, `QrCode`, `BootReceiver` |
+| `app/assets/` | Phone page, web manifest, icons |
+| `app/build.sh` | `aapt2` -> `kotlinc` -> R8 -> `zipalign` -> `apksigner` |
+| `app/foyer.apk` | Prebuilt, debug-signed, matches `src/` |
+| `tools/QrTest.kt`, `QrDump.kt`, `decode.swift` | QR render, matrix dump, macOS Vision decode |
+| `scripts/doctor.sh` | Environment and device report with exit code |
+| `scripts/find-tv.sh` | Scan the LAN for adb (5555) and the Foyer server (8488) |
+| `scripts/inventory.sh` | Sort packages into keep, home, bloat, core, unknown |
+| `scripts/install.sh` | Build, install, grant, set home, verify |
+| `scripts/verify.sh` | Pass/fail checks with the next command per failure |
+| `scripts/debloat.sh`, `restore.sh` | Removal with rollback, and restore |
+| `scripts/adbproxy.sh` | macOS Local Network workaround |
+| `scripts/lib.sh` | Shared output, error and adb helpers |
+| `references/troubleshooting.md` | 30 real failures with the fix |
+| `references/worked-example.md` | One TV's inventory and the reason behind each choice |
+
+## Package id
+
+The shipped APK and the source use `app.github.nisrulz.foyer.tv`. For your own build, change `package` in every `.kt` file and in `AndroidManifest.xml`, then rebuild. Keep the id stable: prefs, the uninstall command and the certificate-free LAN URL all derive from it.

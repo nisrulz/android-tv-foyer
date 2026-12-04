@@ -1,0 +1,91 @@
+# Worked example - one Android TV
+
+## Target used
+
+| Field | Value |
+| --- | --- |
+| Model | one 2019 Xiaomi Mi TV, `MiTV-AXSO0` |
+| Product / device | `dangal` (vendor codename) |
+| Android | 9 (API 28) |
+| RAM | 1 GB (`MemTotal` 1014724 kB) |
+| UI | 1280x720, density 1.0 |
+| Platform | Amlogic/DroidLogic (`com.droidlogic.*`) |
+| Wi-Fi MAC vendor | FN-LINK (common in TVs) |
+| ADB | TCP 5555, enabled under Developer options |
+
+## Package inventory after cleanup
+
+116 packages before, 68 after. Remaining app-level packages:
+
+```
+com.aajtak.tv
+com.amazon.amazonvideo.livingroom
+com.amazon.music.tv
+com.google.android.gms
+com.google.android.gsf
+com.google.android.katniss          # Google Assistant (kept)
+com.google.android.speech.pumpkin
+com.google.android.tvlauncher       # only if kept as fallback
+com.google.android.youtube.tv
+com.google.android.youtube.tvmusic
+com.jio.media.stb.ondemand
+com.netflix.ninja
+com.sonyliv
+com.xiaomitv.sonyliv
+com.zeenews.tv
+in.startv.hotstar
+tv.airtel.xstream.tvapp
+com.android.tv / .tv.settings / com.android.vending
+com.droidlogic.* / mitv.service / com.xiaomi.mitv.res
+app.github.nisrulz.foyer.tv                  # the launcher
+```
+
+Removed on this TV: all Xiaomi telemetry, PatchWall, Play Movies/Games, recommendations, setup wrappers, camera/gallery, print spooler, CTS shims, accessibility, wallpapers, one-time initializers.
+
+## Interesting findings
+
+- `com.graymatrix.did` is a device-ID / audience-measurement SDK installed under `/data/app`. It is a strong candidate in any Chinese TV.
+- Mi TV ships both PatchWall (`com.mitv.tvhome.atv`, `/data/app`) and Google TV launcher. The Google one was the default HOME, yet PatchWall still ran in the background (~89 MB RSS). Removing PatchWall is safe once the replacement home exists.
+- `com.xiaomi.android.TV.audio` is `/system/priv-app/AudioDebugTool/AudioDebugTool.apk` - a debug tool, safe to remove.
+- `com.xiaomi.mitv.smartshare` and `com.xiaomi.wfdsinkhelperservice` are Miracast. Removing them keeps Google Cast (via `com.google.android.apps.mediashell`).
+- Settings (`com.android.tv.settings/.MainSettings`) has no LEANBACK launcher activity. After removing the stock launcher, the user cannot open settings unless the new launcher adds a tile.
+- There is **no DocumentsUI**. `ACTION_OPEN_DOCUMENT` and `ACTION_GET_CONTENT` both resolve to the framework stubs package, which throws at runtime.
+
+## Launcher architecture
+
+| Class | Role |
+| --- | --- |
+| `MainActivity` | HOME activity. Wallpaper slideshow, clock, usage-sorted app row, gear menu, idle timer, HTTP server bootstrap |
+| `SlideshowActivity` | Full-screen photo mode, D-pad left/right, Back exits |
+| `SendActivity` | One large QR code plus short steps. Holds the idle timer while it is open |
+| `PhotoServer` | Plain HTTP server on the saved port (default 8488): page, upload, select, delete, thumbnails, settings, page title |
+| `PhotoStore` | File scan, selection prefs, bitmap decode, idle prefs |
+| `QrCode` | Self-contained QR encoder (byte mode, level L, versions 1-4) |
+| `BootReceiver` | Starts the server and the home activity after boot |
+
+Layout constants worth keeping:
+
+- Sizes follow the panel: `scale = heightPx / 720` (clamped 0.8-2.0) for text and buttons, `rowHeight = max(19% of height, dp(72))`, tile height `rowHeight - dp(18)`.
+- Tiles: padding 8 dp, icon 38% of row height, label 12 sp, `includeFontPadding=false`, idle scale 0.94.
+- Clock: 50 sp light, date 16 sp, both with `setShadowLayer`.
+- Corner blur: 72% x 62% of the screen, built from a 1/18 downscale, then masked with two linear alpha gradients and tinted with two more.
+- Top buttons: 56 dp, transparent, rounded-square focus.
+- Photo scale: `CENTER_CROP` when width >= height, `FIT_CENTER` otherwise. Same rule on the wallpaper and in the slideshow.
+- Corner blur scale: the `max` scale for landscape photos, the `min` scale for portrait photos, mapped into the fit rectangle.
+- QR screen: 232 dp code, 10 dp white border, three instruction lines, the URL in orange, photo count, Back hint.
+
+## Storage and prefs
+
+```
+/sdcard/Pictures/Slideshow/       uploads land here
+/sdcard/Pictures, /sdcard/DCIM, /sdcard/Download   scanned for images
+
+shared_prefs/foyer.xml
+  photos      StringSet of absolute paths (absent = all photos)
+  configured  boolean
+  idle_ms     long, default 60000, 0 = off
+  port        int, HTTP port this TV serves on, written once (default 8488)
+  u:<pkg/act> int, launches from the launcher; sorts the app row by use
+```
+
+The app is not debuggable, so `run-as` cannot read prefs. To reset behaviour without adb on the TV: `pm clear app.github.nisrulz.foyer.tv` then re-grant storage permissions.
