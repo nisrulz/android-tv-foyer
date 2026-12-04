@@ -1,0 +1,45 @@
+# Install by hand
+
+The agent path in the README does all of this. Use these commands when you want to see each step.
+
+## Host systems
+
+Foyer runs from macOS or Linux. Both need `adb` and `nc`:
+
+```bash
+# Ubuntu, Debian
+sudo apt install adb netcat-openbsd
+
+# Fedora
+sudo dnf install android-tools nc
+
+# Arch
+sudo pacman -S android-tools openbsd-netcat
+
+# macOS
+brew install --cask android-platform-tools
+```
+
+On Linux, `adb connect <ip>:5555` works directly. The macOS proxy below is only for the macOS local-network gate.
+
+## 1. Find the TV
+
+```bash
+scripts/find-tv.sh
+```
+
+It scans your Wi-Fi for adb and prints a serial such as `192.168.0.10:5555`.
+
+If nothing shows up: network debugging is off, the Wi-Fi is a guest network, or adb listens on another subnet. See [troubleshooting](troubleshooting.md).
+
+## 2. Install
+
+```bash
+scripts/install.sh <serial> --build
+```
+
+This builds the APK, installs it, grants storage access (All files access on Android 11+), sets Foyer as the home screen and runs the checks.
+
+## 3. Send photos
+
+Open the gear on the TV. Scan the QR code, or type the address on a laptop. The page is `http://<tv-ip>:<port>` on plain HTTP.
