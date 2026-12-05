@@ -52,4 +52,4 @@ This builds the APK, installs it, grants storage access (All files access on And
 
 ## 3. Send photos
 
-Open the gear on the TV. Scan the QR code, or type the address on a laptop. The page is `http://<tv-ip>:<port>` on plain HTTP.
+Open the transfer button on the TV. Scan the QR code, or type the address on a laptop. The page is `http://<tv-ip>:<port>` on plain HTTP.

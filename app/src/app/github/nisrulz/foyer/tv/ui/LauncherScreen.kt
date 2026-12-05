@@ -17,13 +17,15 @@
 package app.github.nisrulz.foyer.tv.ui
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import app.github.nisrulz.foyer.tv.data.AppEntry
 
 /**
@@ -65,10 +67,9 @@ internal class LauncherScreen(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.START))
 
-        addView(buildActionButtons(), LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END))
+        // The button row carries its own margins. Do not replace its params here.
+        val actions = buildActionButtons()
+        addView(actions, actions.layoutParams)
 
         val rowHeight = maxOf((screenHeight * 0.20f).toInt(), dp(context, 72))
         apps = AppRowView(context, rowHeight)
@@ -90,13 +91,11 @@ internal class LauncherScreen(
         val row = LinearLayout(context)
         row.orientation = LinearLayout.HORIZONTAL
 
-        val slideshowButton = actionButton("\u25B6")
-        slideshowButton.contentDescription = "Slideshow"
+        val slideshowButton = actionButton("ic_slideshow", "Slideshow")
         slideshowButton.setOnClickListener { onSlideshow() }
         row.addView(slideshowButton, actionParams())
 
-        val gear = actionButton("\u2699")
-        gear.contentDescription = "Photos"
+        val gear = actionButton("ic_transfer", "Transfer photos")
         gear.setOnClickListener { onMenu() }
         val gearParams = actionParams()
         gearParams.leftMargin = dp(context, 12)
@@ -120,23 +119,35 @@ internal class LauncherScreen(
     /** dp scaled with the panel, so the buttons keep their weight on 4K. */
     private fun scaled(value: Number): Int = (dp(context, value) * scale).toInt()
 
-    private fun actionButton(glyph: String): TextView {
-        val button = TextView(context)
-        button.text = glyph
-        button.setTextSize(26f * scale)
-        button.includeFontPadding = false
-        button.setPadding(0, 0, 0, 0)
-        button.setTextColor(COLOR_TEXT)
-        button.gravity = Gravity.CENTER
+    /** Vector icon in a transparent button. Focus tints the glyph, nothing else. */
+    private fun actionButton(icon: String, description: String): ImageView {
+        val button = ImageView(context)
+        button.setImageDrawable(iconDrawable(icon))
+        button.contentDescription = description
+        button.scaleType = ImageView.ScaleType.FIT_CENTER
+        button.setPadding(scaled(14), scaled(14), scaled(14), scaled(14))
         button.isFocusable = true
         button.isClickable = true
-        button.background = roundedDrawable(context, 0x00000000)
-        button.setOnFocusChangeListener { view, hasFocus ->
-            view.background = roundedDrawable(
-                context, if (hasFocus) 0xCC3D7EFF.toInt() else 0x00000000)
-            view.animate().scaleX(if (hasFocus) 1.06f else 1f)
-                .scaleY(if (hasFocus) 1.06f else 1f).setDuration(100).start()
+        button.background = circleDrawable(ICON_DISC)
+        button.imageTintList = ColorStateList.valueOf(COLOR_TEXT)
+        button.setOnFocusChangeListener { _, hasFocus ->
+            // The disc shows the selection. The glyph stays white.
+            (button.background as? GradientDrawable)
+                ?.setColor(if (hasFocus) ICON_DISC_FOCUS else ICON_DISC)
         }
         return button
+    }
+
+    private companion object {
+        /** 40% black. Dark enough for a white mark, still transparent on the photo. */
+        private const val ICON_DISC = 0x66000000
+
+        /** 80% accent blue for the selected button. */
+        private const val ICON_DISC_FOCUS = 0xCC3D7EFF.toInt()
+    }
+
+    private fun iconDrawable(name: String): Drawable? {
+        val id = resources.getIdentifier(name, "drawable", context.packageName)
+        return if (id == 0) null else context.getDrawable(id)
     }
 }

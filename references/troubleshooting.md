@@ -86,7 +86,7 @@ Fix: install and open the replacement first, then `pm uninstall --user 0 com.goo
 
 `ACTION_OPEN_DOCUMENT` resolves to `com.google.android.tv.frameworkpackagestubs/.Stubs$DocumentsStub`, which throws. The TV has no DocumentsUI.
 
-Fix: the app ships its own HTTP upload page, reached by the QR code on the gear screen.
+Fix: the app ships its own HTTP upload page, reached by the QR code on the transfer screen.
 
 ## 7. Loop debloat stops after the first package
 
@@ -263,4 +263,4 @@ Fix: move every literal colour into a CSS variable, then add an `html[data-theme
 
 Fixed pixel values worked on the 720p test unit and broke elsewhere: the row ate a fifth of the screen, the clock was tiny on a 1080p panel, and the QR code could overflow a short panel.
 
-Fix: derive sizes from `getResources().getDisplayMetrics()`. `scale = heightPx / 720`, clamped 0.8-2.0, multiplies the clock, date, hint, top buttons and their margins. `rowHeight` is 19% of the panel height with a `dp(72)` floor. The QR code is `min(232 dp, 46% of height)`. Nothing depends on the model or the brand.
+Fix: derive sizes from `getResources().getDisplayMetrics()`. `scale = heightPx / 720`, clamped 0.8-2.0, multiplies the clock, date, hint, top buttons and their margins. `rowHeight` is 20% of the panel height with a `dp(72)` floor. The card is `(rowHeight - 8dp screen gap - 2 * 10dp row gap) / 1.12` tall, so the focused zoom always has room. The QR code is `min(232 dp, 46% of height)`. Nothing depends on the model or the brand.

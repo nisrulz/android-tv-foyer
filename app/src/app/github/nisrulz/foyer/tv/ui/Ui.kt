@@ -32,20 +32,19 @@ internal fun scaleFor(context: Context): Float =
 internal fun dp(context: Context, value: Number): Int =
     (value.toFloat() * context.resources.displayMetrics.density + 0.5f).toInt()
 
+/** Soft disc behind the top icons, so a white mark reads on a bright photo. */
+internal fun circleDrawable(color: Int): GradientDrawable {
+    val drawable = GradientDrawable()
+    drawable.shape = GradientDrawable.OVAL
+    drawable.setColor(color)
+    return drawable
+}
+
 /** Square tile. The strip uses no corner radius. */
 internal fun squareDrawable(color: Int): GradientDrawable {
     val drawable = GradientDrawable()
     drawable.shape = GradientDrawable.RECTANGLE
     drawable.cornerRadius = 0f
-    drawable.setColor(color)
-    return drawable
-}
-
-/** Rounded highlight for the two top buttons. */
-internal fun roundedDrawable(context: Context, color: Int): GradientDrawable {
-    val drawable = GradientDrawable()
-    drawable.shape = GradientDrawable.RECTANGLE
-    drawable.cornerRadius = dp(context, 12).toFloat()
     drawable.setColor(color)
     return drawable
 }

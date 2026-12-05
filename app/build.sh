@@ -49,8 +49,11 @@ fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/foyer-build-XXXXXX")"
 mkdir -p "$WORK/dex"
 
+# Vector icons live in res/drawable. Compile them first, then link.
+"$BT/aapt2" compile --dir res -o "$WORK/res.zip"
+
 "$BT/aapt2" link -o "$WORK/base.apk" --manifest AndroidManifest.xml \
-  -A assets -I "$AJ" --min-sdk-version 24 --target-sdk-version 36
+  -A assets -I "$AJ" --min-sdk-version 24 --target-sdk-version 36 "$WORK/res.zip"
 
 "$KOTLINC" -no-reflect -jvm-target 17 -classpath "$AJ" -include-runtime \
   -d "$WORK/classes.jar" $(find src -name '*.kt')

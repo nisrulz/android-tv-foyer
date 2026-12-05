@@ -146,7 +146,7 @@ Look at the screenshot. A passing `verify.sh` with a broken screen means the lay
 
 ### 6. Hand over
 
-Open the gear on the TV. It shows one large QR code, the LAN address in orange, and the photo count. Scan it, or type the address on a laptop. The page is `http://<tv-ip>:<port>` on plain HTTP.
+Open the transfer button on the TV. It shows one large QR code, the LAN address in orange, and the photo count. Scan it, or type the address on a laptop. The page is `http://<tv-ip>:<port>` on plain HTTP.
 
 ## Failure routing
 
@@ -200,12 +200,12 @@ Server facts worth keeping:
 
 Each one was a round of feedback. Change them only with a screenshot to prove the result.
 
-1. **The wallpaper is the product.** One bottom row of 16:9 cards, horizontal scroll only, `max(20% of panel, dp(72))` tall, with `dp(10)` of air at the screen edge and above and below the resting cards.
+1. **The wallpaper is the product.** One bottom row of 16:9 cards, horizontal scroll only, `max(20% of panel, dp(72))` tall, inset `dp(8)` from the screen sides, with `dp(10)` of air under the strip and above and below the resting cards. A trailing spacer of the same `dp(8)` keeps the last card whole when it zooms.
 2. **The row learns.** Sort by launch count, then label. Play Store and Settings stay at the far end.
 3. **Focus zooms.** Idle 0.86, focus 1.12. Size the resting card as `(rowHeight - edgeGap - 2 * rowGap) / 1.12`; otherwise the zoomed card is clipped at the top and bottom. Cards sit flush: a negative right margin of `width * 0.14` closes the idle gap, and the focused card takes `translationZ = 1` so it draws over its neighbours. No shadow, no corner radius.
 4. **Art is the app's banner.** Load `android:banner` from the activity, then from the application. Crop it `CENTER_CROP` full bleed. Use the icon plus label card only when the app ships no banner.
 5. **The clock has no card.** A blurred copy of the wallpaper corner, masked by two linear alpha gradients. No rectangle. Greeting by hour in title case, 12-hour time with a small `AM`/`PM` span, then the date.
-6. **Top buttons are transparent.** Equal size, zero padding, rounded-square highlight only on focus.
+6. **Top buttons sit on a dark disc.** A translucent circle (40% black) keeps the white vector readable on a bright photo. Focus fills that disc with the accent blue; the glyph stays white.
 7. **Settings gets a tile.** After the stock launcher is gone, nothing else exposes the system settings app.
 8. **Labels get room.** Fallback cards budget icon plus label plus padding, and set `includeFontPadding(false)`.
 9. **Landscape fills, portrait is letterboxed.** `CENTER_CROP` versus `FIT_CENTER`, chosen per bitmap. Never rotate.
@@ -219,8 +219,9 @@ Each one was a round of feedback. Change them only with a screenshot to prove th
 | Path | What it is |
 | --- | --- |
 | `app/src/` | `MainActivity` (lifecycle, timers) plus `ui/` (`LauncherScreen`, `WallpaperView`, `ClockView`, `AppRowView`, `Ui`), `data/` (`AppCatalog`, `AppEntry`), `util/` (`Greeting`), and the existing `SlideshowActivity`, `SendActivity`, `PhotoServer`, `PhotoStore`, `QrCode`, `BootReceiver` |
+| `app/res/drawable/` | Vector marks for the two top buttons: `ic_slideshow` (start the slideshow) and `ic_transfer` (the phone upload page) |
 | `app/assets/` | Phone page, web manifest, icons |
-| `app/build.sh` | `aapt2` -> `kotlinc` -> R8 -> `zipalign` -> `apksigner` |
+| `app/build.sh` | `aapt2 compile` + `link` (res) -> `kotlinc` -> R8 -> `zipalign` -> `apksigner` |
 | `app/foyer.apk` | Prebuilt, debug-signed, matches `src/` |
 | `tools/QrTest.kt`, `QrDump.kt`, `decode.swift` | QR render, matrix dump, macOS Vision decode |
 | `scripts/doctor.sh` | Environment and device report with exit code |

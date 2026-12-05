@@ -18,7 +18,9 @@ package app.github.nisrulz.foyer.tv.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -43,14 +45,15 @@ internal class AppRowView(
 ) : FrameLayout(context) {
 
     private val row = LinearLayout(context)
+    private val scroller = RowScroller(context)
     private var onLaunch: ((AppEntry) -> Unit)? = null
 
     init {
         clipChildren = false
         setPadding(0, 0, 0, dp(context, EDGE_GAP))
 
-        val scroller = HorizontalScrollView(context)
         scroller.isHorizontalScrollBarEnabled = false
+        scroller.isFocusable = false
         scroller.clipToPadding = false
         scroller.clipChildren = false
         scroller.overScrollMode = View.OVER_SCROLL_NEVER
@@ -58,7 +61,9 @@ internal class AppRowView(
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
         row.clipChildren = false
-        row.setPadding(0, dp(context, ROW_GAP), 0, dp(context, ROW_GAP))
+        row.setPadding(
+            dp(context, SCREEN_GAP), dp(context, ROW_GAP),
+            dp(context, SCREEN_GAP), dp(context, ROW_GAP))
         scroller.addView(row, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
@@ -75,7 +80,24 @@ internal class AppRowView(
         for (entry in entries) {
             row.addView(tile(entry))
         }
+        // The last slot must not carry the negative idle margin: it would push
+        // the tile past the measured content width and the scroll could not
+        // reach its right edge.
+        if (row.childCount > 0) {
+            val last = row.getChildAt(row.childCount - 1)
+            val params = last.layoutParams as LinearLayout.LayoutParams
+            params.rightMargin = 0
+        }
+        // Scroll clearance: at the end the zoom needs the same air the padding gives.
+        row.addView(clearance())
         focusFirst()
+    }
+
+    /** Invisible tail, so the last card can zoom without losing its ring. */
+    private fun clearance(): View {
+        val spacer = View(context)
+        spacer.layoutParams = LinearLayout.LayoutParams(dp(context, SCREEN_GAP), 1)
+        return spacer
     }
 
     fun focusFirst() {
@@ -86,15 +108,20 @@ internal class AppRowView(
         val cardWidth = cardWidth()
         val cardHeight = cardHeight()
         val card = cardFor(entry, cardHeight)
+        card.scaleX = IDLE_SCALE
+        card.scaleY = IDLE_SCALE
+
+        // The slot is the zoomed size. Focus scrolling works on layout bounds, so
+        // a slot that matches the zoom keeps the ring on screen at both row ends.
+        val slotWidth = (cardWidth * FOCUS_SCALE).toInt()
+        val slotHeight = (cardHeight * FOCUS_SCALE).toInt()
 
         val host = FrameLayout(context)
-        host.addView(card, LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        host.scaleX = IDLE_SCALE
-        host.scaleY = IDLE_SCALE
+        host.clipChildren = false
+        host.addView(card, LayoutParams(cardWidth, cardHeight, Gravity.CENTER))
 
-        val params = LinearLayout.LayoutParams(cardWidth, cardHeight)
-        params.rightMargin = idleGap(cardWidth)
+        val params = LinearLayout.LayoutParams(slotWidth, slotHeight)
+        params.rightMargin = idleGap(slotWidth, cardWidth)
         host.layoutParams = params
 
         host.isFocusable = true
@@ -103,6 +130,7 @@ internal class AppRowView(
         host.setOnClickListener { onLaunch?.invoke(entry) }
         host.setOnFocusChangeListener { view, hasFocus ->
             select(view, card, hasFocus)
+            if (hasFocus) keepClearance(view)
         }
         return host
     }
@@ -124,15 +152,35 @@ internal class AppRowView(
     }
 
     /** Close the gap the idle scale opens, then leave a hair of air. */
-    private fun idleGap(cardWidth: Int): Int =
-        dp(context, 4) - (cardWidth * (1f - IDLE_SCALE)).toInt()
+    private fun idleGap(slotWidth: Int, cardWidth: Int): Int =
+        dp(context, 4) - (slotWidth - (cardWidth * IDLE_SCALE).toInt())
+
+    /**
+     * Focus scrolling stops as soon as a tile is visible, which can leave the
+     * end cards flush with the screen edge and their ring clipped. Nudge the
+     * row so the focused slot always keeps the screen gap on both sides.
+     */
+    private fun keepClearance(focused: View) {
+        row.post {
+            val margin = dp(context, SCREEN_GAP)
+            var x = scroller.scrollX
+            val visibleLeft = focused.left - x
+            val visibleRight = focused.right - x
+            if (visibleLeft < margin) x -= margin - visibleLeft
+            if (visibleRight > scroller.width - margin) {
+                x += visibleRight - (scroller.width - margin)
+            }
+            val max = (row.width - scroller.width).coerceAtLeast(0)
+            scroller.smoothScrollTo(x.coerceIn(0, max), 0)
+        }
+    }
 
     /** Ring, lift and zoom on focus. Reverse all three on the way out. */
     private fun select(view: View, card: View, selected: Boolean) {
         card.foreground = focusFrame(context, selected)
         view.translationZ = if (selected) 1f else 0f
         val scale = if (selected) FOCUS_SCALE else IDLE_SCALE
-        view.animate().scaleX(scale).scaleY(scale).setDuration(110).start()
+        card.animate().scaleX(scale).scaleY(scale).setDuration(110).start()
     }
 
     /** Full-bleed card for apps that ship a 16:9 TV banner. */
@@ -178,17 +226,35 @@ internal class AppRowView(
         return card
     }
 
-    /** Thick white ring, drawn over the card so it marks the selected tile. */
+    /**
+     * One ring in the same blue as the top buttons. White would vanish on a
+     * white banner, so the accent colour does the work on every card.
+     */
     private fun focusFrame(context: Context, focused: Boolean): Drawable? {
         if (!focused) return null
         val drawable = squareDrawable(Color.TRANSPARENT)
-        drawable.setStroke(dp(context, 4), Color.WHITE)
+        drawable.setStroke(dp(context, 4), COLOR_FOCUS)
         return drawable
+    }
+
+    /**
+     * The stock scroller jumps just far enough to show a child, which fights the
+     * clearance nudge and can swallow focus. Scrolling is ours alone.
+     */
+    private class RowScroller(context: Context) : HorizontalScrollView(context) {
+        override fun requestChildRectangleOnScreen(
+            child: View,
+            rect: Rect,
+            immediate: Boolean
+        ): Boolean = false
     }
 
     private companion object {
         private const val IDLE_SCALE = 0.86f
         private const val FOCUS_SCALE = 1.12f
+
+        /** Air around the whole screen content. */
+        private const val SCREEN_GAP = 8
 
         /** Air between the strip and the screen edge. */
         private const val EDGE_GAP = 10

@@ -41,7 +41,7 @@ keytool -genkey -v -keystore ~/.android/debug.keystore \
   -dname "CN=Android Debug,O=Android,C=US"
 ```
 
-`build.sh` runs `aapt2 link`, `kotlinc`, R8, `zipalign`, `apksigner`. R8 shrinks the Kotlin standard library, so the APK stays near 70 KB.
+`build.sh` runs `aapt2 compile` for `res/drawable`, then `aapt2 link`, `kotlinc`, R8, `zipalign` and `apksigner`. R8 shrinks the Kotlin standard library, so the APK stays near 70 KB.
 
 ## Install the build
 

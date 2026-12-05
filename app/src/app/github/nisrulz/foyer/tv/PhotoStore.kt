@@ -31,7 +31,6 @@ internal object PhotoStore {
     const val DEFAULT_IDLE_MS = 60000L
     private const val KEY_IDLE_MS = "idle_ms"
     private const val KEY_PHOTOS = "photos"
-    private const val KEY_CONFIGURED = "configured"
     private const val KEY_PORT = "port"
 
     /** Prefix for one launch counter per app, for example "u:com.netflix.ninja/.MainActivity". */
@@ -80,13 +79,9 @@ internal object PhotoStore {
         return stored.filter { File(it).isFile }.sorted()
     }
 
-    fun isConfigured(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CONFIGURED, false)
-
     fun save(context: Context, paths: List<String>) {
         prefs(context).edit()
             .putStringSet(KEY_PHOTOS, HashSet(paths))
-            .putBoolean(KEY_CONFIGURED, true)
             .apply()
     }
 
@@ -97,7 +92,6 @@ internal object PhotoStore {
         updated.add(path)
         prefs(context).edit()
             .putStringSet(KEY_PHOTOS, updated)
-            .putBoolean(KEY_CONFIGURED, true)
             .apply()
     }
 
@@ -144,7 +138,6 @@ internal object PhotoStore {
         updated.remove(path)
         prefs(context).edit()
             .putStringSet(KEY_PHOTOS, updated)
-            .putBoolean(KEY_CONFIGURED, true)
             .apply()
     }
 

@@ -55,7 +55,7 @@ Removed on this TV: all Xiaomi telemetry, PatchWall, Play Movies/Games, recommen
 
 | Class | Role |
 | --- | --- |
-| `MainActivity` | HOME activity. Wallpaper slideshow, clock, usage-sorted app row, gear menu, idle timer, HTTP server bootstrap |
+| `MainActivity` | HOME activity. Wallpaper slideshow, clock, usage-sorted app row, transfer menu, idle timer, HTTP server bootstrap |
 | `SlideshowActivity` | Full-screen photo mode, D-pad left/right, Back exits |
 | `SendActivity` | One large QR code plus short steps. Holds the idle timer while it is open |
 | `PhotoServer` | Plain HTTP server on the saved port (default 8488): page, upload, select, delete, thumbnails, settings, page title |
@@ -70,7 +70,7 @@ Layout constants worth keeping:
 - Fallback card: 8 dp padding, icon 50% of card height, label 12 sp, `includeFontPadding=false`.
 - Clock: greeting 15 sp, time 62 sp light with the `AM`/`PM` span at 32%, date 16 sp, all with `setShadowLayer`. Never set `letterSpacing` on this firmware.
 - Corner blur: 72% x 62% of the screen, built from a 1/18 downscale, then masked with two linear alpha gradients and tinted with two more.
-- Top buttons: 56 dp, transparent, rounded-square focus.
+- Top buttons: 56 dp vector glyph on a 40% black circle; focus fills the circle with accent blue, glyph stays white.
 - Photo scale: `CENTER_CROP` when width >= height, `FIT_CENTER` otherwise. Same rule on the wallpaper and in the slideshow.
 - Corner blur scale: the `max` scale for landscape photos, the `min` scale for portrait photos, mapped into the fit rectangle.
 - QR screen: 232 dp code, 10 dp white border, three instruction lines, the URL in orange, photo count, Back hint.
