@@ -163,7 +163,7 @@ adb shell 'logcat -d | grep interceptKeyTi | tail'
 
 ## 15. The phone page showed old photos
 
-Serve with `Cache-Control: no-store` on HTML and JSON, and `max-age=30` on thumbnails. A single hard refresh clears the rest.
+Serve with `Cache-Control: no-store` on HTML and JSON. A thumbnail URL carries the photo name and its last-modified time, so `/thumb` may keep an `ETag` and `max-age=86400`: a changed photo gets a new URL, and a preview survives a page reload. A hard refresh clears the rest.
 
 ## 16. "Not secure" warning on the phone
 
@@ -225,7 +225,7 @@ Fix: build the title at runtime as `My <name> TV Photos`. The name is `Settings.
 
 The grid used 100 px columns and 320 px thumbnails, so tiles looked like icons.
 
-Fix: column floor 136 px on a phone, 158 px at 820 px, 174 px at 1120 px. `/thumb` decodes at 560 px, still JPEG 70, still `Cache-Control: max-age=30`.
+Fix: column floor 136 px on a phone, 158 px at 820 px, 174 px at 1120 px. `/thumb` decodes at 400 px, JPEG 72, with an `ETag` and `max-age=86400`.
 
 ## 25. A laptop cannot scan the QR code
 

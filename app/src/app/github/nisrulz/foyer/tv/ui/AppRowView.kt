@@ -47,6 +47,7 @@ internal class AppRowView(
     private val row = LinearLayout(context)
     private val scroller = RowScroller(context)
     private var onLaunch: ((AppEntry) -> Unit)? = null
+    private var shown: List<String> = emptyList()
 
     init {
         clipChildren = false
@@ -76,6 +77,13 @@ internal class AppRowView(
     }
 
     fun show(entries: List<AppEntry>) {
+        // An unchanged list keeps the views. A resume must not rebuild every icon.
+        val signature = entries.map { it.component.flattenToString() }
+        if (signature == shown && row.childCount > 0) {
+            focusFirst()
+            return
+        }
+        shown = signature
         row.removeAllViews()
         for (entry in entries) {
             row.addView(tile(entry))

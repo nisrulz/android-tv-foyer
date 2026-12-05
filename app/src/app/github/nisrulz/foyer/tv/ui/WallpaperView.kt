@@ -25,6 +25,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -33,6 +34,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import app.github.nisrulz.foyer.tv.PhotoStore
+import java.util.concurrent.Executors
 
 /**
  * Two stacked image layers plus the soft corner blur behind the clock.
@@ -47,6 +49,16 @@ internal class WallpaperView(context: Context) : FrameLayout(context) {
     private val corner: ImageView
     private val cornerWidth: Int
     private val cornerHeight: Int
+
+    /** One decode at a time. A new photo replaces an old request, never runs beside it. */
+    private val worker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "wallpaper").apply { isDaemon = true }
+    }
+    private var request = 0
+    private var currentPath: String? = null
+
+    @Volatile
+    private var pendingPath: String? = null
 
     init {
         setBackgroundColor(Color.BLACK)
@@ -72,26 +84,47 @@ internal class WallpaperView(context: Context) : FrameLayout(context) {
     }
 
     fun show(path: String) {
-        val width = resources.displayMetrics.widthPixels
-        val height = resources.displayMetrics.heightPixels
-        Thread {
-            val bitmap = PhotoStore.decode(path, width, height) ?: return@Thread
+        if (path == currentPath || path == pendingPath) return
+        pendingPath = path
+        val id = ++request
+        worker.execute {
+            val width = resources.displayMetrics.widthPixels
+            val height = resources.displayMetrics.heightPixels
+            val bitmap = PhotoStore.decode(path, width, height)
+            if (bitmap == null || id != request) {
+                bitmap?.recycle()
+                return@execute
+            }
             val blurred = buildCorner(bitmap)
             post {
+                if (id != request) {
+                    bitmap.recycle()
+                    blurred?.recycle()
+                    return@post
+                }
+                currentPath = path
+                if (pendingPath == path) pendingPath = null
                 crossfade(bitmap)
                 showCorner(blurred)
             }
-        }.start()
+        }
     }
 
     fun clear() {
+        request++
+        currentPath = null
+        pendingPath = null
         for (layer in layers) {
+            layer?.animate()?.cancel()
             val drawable = layer?.drawable
             layer?.setImageDrawable(null)
             layer?.alpha = 0f
             recycle(drawable)
         }
+        corner.animate().cancel()
+        val old = corner.drawable
         corner.setImageDrawable(null)
+        recycle(old)
     }
 
     private fun crossfade(bitmap: Bitmap) {
@@ -130,10 +163,12 @@ internal class WallpaperView(context: Context) : FrameLayout(context) {
     /**
      * Blurred copy of the wallpaper corner, faded out on both axes.
      * The wallpaper is letterboxed, so the corner is mapped through the same fit.
+     * It is built at half size and stretched back, so the blur costs a quarter
+     * of the memory and looks the same.
      */
     private fun buildCorner(source: Bitmap): Bitmap? {
-        val targetWidth = minOf(cornerWidth, resources.displayMetrics.widthPixels)
-        val targetHeight = minOf(cornerHeight, resources.displayMetrics.heightPixels)
+        val targetWidth = minOf(cornerWidth, resources.displayMetrics.widthPixels) / 2
+        val targetHeight = minOf(cornerHeight, resources.displayMetrics.heightPixels) / 2
         if (targetWidth <= 0 || targetHeight <= 0) return null
 
         val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
@@ -145,7 +180,10 @@ internal class WallpaperView(context: Context) : FrameLayout(context) {
         return bitmap
     }
 
-    /** Downscale the visible corner patch, then draw it back at full size. */
+    /**
+     * Downscale the visible corner patch straight into a small bitmap, then draw
+     * it back at full size. No full-size copy of the patch is made.
+     */
     private fun drawBlurredPatch(canvas: Canvas, source: Bitmap, targetWidth: Int, targetHeight: Int) {
         val viewWidth = resources.displayMetrics.widthPixels.toFloat()
         val viewHeight = resources.displayMetrics.heightPixels.toFloat()
@@ -159,14 +197,21 @@ internal class WallpaperView(context: Context) : FrameLayout(context) {
         val bottom = minOf(source.height.toFloat(), (targetHeight - offsetY) / fit)
         if (right <= left || bottom <= top) return
 
-        val patch = patchOf(source, left, top, right, bottom)
-        val small = Bitmap.createScaledBitmap(
-            patch,
-            maxOf(1, patch.width / BLUR_DIVISOR),
-            maxOf(1, patch.height / BLUR_DIVISOR),
-            true
+        val x = left.toInt().coerceIn(0, source.width - 1)
+        val y = top.toInt().coerceIn(0, source.height - 1)
+        val width = minOf(source.width, kotlin.math.ceil(right.toDouble()).toInt()) - x
+        val height = minOf(source.height, kotlin.math.ceil(bottom.toDouble()).toInt()) - y
+        if (width <= 0 || height <= 0) return
+
+        val smallWidth = maxOf(1, width / BLUR_DIVISOR)
+        val smallHeight = maxOf(1, height / BLUR_DIVISOR)
+        val small = Bitmap.createBitmap(smallWidth, smallHeight, Bitmap.Config.RGB_565)
+        Canvas(small).drawBitmap(
+            source,
+            Rect(x, y, x + width, y + height),
+            RectF(0f, 0f, smallWidth.toFloat(), smallHeight.toFloat()),
+            Paint(Paint.FILTER_BITMAP_FLAG)
         )
-        if (patch != source) patch.recycle()
 
         val destination = Rect(
             Math.round(offsetX + left * fit),
@@ -184,14 +229,6 @@ internal class WallpaperView(context: Context) : FrameLayout(context) {
         } else {
             minOf(viewWidth / source.width, viewHeight / source.height)
         }
-
-    private fun patchOf(source: Bitmap, left: Float, top: Float, right: Float, bottom: Float): Bitmap {
-        val x = left.toInt()
-        val y = top.toInt()
-        val width = minOf(source.width, kotlin.math.ceil(right.toDouble()).toInt()) - x
-        val height = minOf(source.height, kotlin.math.ceil(bottom.toDouble()).toInt()) - y
-        return Bitmap.createBitmap(source, x, y, width, height)
-    }
 
     /** Darken the two inner edges so the clock text keeps contrast. */
     private fun drawEdgeTints(canvas: Canvas, width: Int, height: Int) {

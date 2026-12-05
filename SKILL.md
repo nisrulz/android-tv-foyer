@@ -177,8 +177,10 @@ Run `scripts/doctor.sh <serial>` first. It names the failing layer. If the cause
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/` | Page from `app/assets/index.html`, with `__TITLE__`, `__CREDIT__`, `__URL__` filled |
-| GET | `/photos.json` | `[{"name":"...","selected":true}]` |
-| GET | `/thumb?name=` | 560 px JPEG |
+| GET | `/style.css` | Page styles |
+| GET | `/script.js` | Page code |
+| GET | `/photos.json` | `[{"name":"...","selected":true,"v":1764...}]` |
+| GET | `/thumb?name=&v=` | 400 px JPEG, `ETag`, cached for a day |
 | GET | `/count` | Number of photos |
 | GET | `/settings.json` | `{"idle_ms":60000}` |
 | GET | `/manifest.webmanifest` | Name and icons for "Add to Home screen" |

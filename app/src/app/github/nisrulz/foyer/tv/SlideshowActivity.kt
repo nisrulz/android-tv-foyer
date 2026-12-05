@@ -34,6 +34,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import java.util.concurrent.Executors
 
 /**
  * Full screen photo slideshow. Back returns to the home screen.
@@ -42,6 +43,11 @@ import android.widget.TextView
 class SlideshowActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
+
+    /** One decode at a time. A key press replaces the pending photo, never stacks. */
+    private val worker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "slideshow").apply { isDaemon = true }
+    }
     private val layers = arrayOfNulls<ImageView>(2)
     private var activeLayer = 0
     private var index = 0
@@ -131,6 +137,12 @@ class SlideshowActivity : Activity() {
         handler.removeCallbacks(advance)
     }
 
+    override fun onDestroy() {
+        handler.removeCallbacks(advance)
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
     override fun onBackPressed() {
         finish()
     }
@@ -166,12 +178,12 @@ class SlideshowActivity : Activity() {
         val target = 1 - activeLayer
         val previous = activeLayer
         val id = ++request
-        Thread {
+        worker.execute {
             val width = resources.displayMetrics.widthPixels
             val height = resources.displayMetrics.heightPixels
-            val bitmap = PhotoStore.decode(path, width, height) ?: return@Thread
+            val bitmap = PhotoStore.decode(path, width, height) ?: return@execute
             runOnUiThread {
-                if (id != request) {
+                if (id != request || isFinishing) {
                     // A newer photo was asked for while this one decoded.
                     bitmap.recycle()
                     return@runOnUiThread
@@ -182,7 +194,7 @@ class SlideshowActivity : Activity() {
                     crossfade(target, previous, bitmap)
                 }
             }
-        }.start()
+        }
     }
 
     /** Swaps the photo with no fade, for a left or right key press. */

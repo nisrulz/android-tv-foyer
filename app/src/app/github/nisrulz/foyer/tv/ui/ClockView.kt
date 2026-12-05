@@ -44,6 +44,11 @@ internal class ClockView(context: Context, private val scale: Float) : LinearLay
     private val date: TextView
     private val hint: TextView
 
+    /** Built once. The clock ticks every 15 s, so new formatters each tick is waste. */
+    private val dateFormat = SimpleDateFormat(DATE_PATTERN, Locale.getDefault())
+    private val timeFormat = SimpleDateFormat(TIME_PATTERN, Locale.getDefault())
+    private val amPmFormat = SimpleDateFormat(AM_PM_PATTERN, Locale.getDefault())
+
     init {
         orientation = VERTICAL
         setPadding(
@@ -86,10 +91,9 @@ internal class ClockView(context: Context, private val scale: Float) : LinearLay
     }
 
     fun render(now: Date) {
-        val locale = Locale.getDefault()
         greeting.text = Greeting.of(hourOf(now))
-        time.text = clockText(now, locale)
-        date.text = SimpleDateFormat(DATE_PATTERN, locale).format(now)
+        time.text = clockText(now)
+        date.text = dateFormat.format(now)
     }
 
     fun showHint(message: String?) {
@@ -101,9 +105,9 @@ internal class ClockView(context: Context, private val scale: Float) : LinearLay
         Calendar.getInstance().apply { time = now }.get(Calendar.HOUR_OF_DAY)
 
     /** "11:51" big, "AM" small, both on the same baseline. */
-    private fun clockText(now: Date, locale: Locale): CharSequence {
-        val suffix = SimpleDateFormat(AM_PM_PATTERN, locale).format(now)
-        val text = SpannableStringBuilder(SimpleDateFormat(TIME_PATTERN, locale).format(now))
+    private fun clockText(now: Date): CharSequence {
+        val suffix = amPmFormat.format(now)
+        val text = SpannableStringBuilder(timeFormat.format(now))
         text.append(" ").append(suffix)
         val suffixStart = text.length - suffix.length
         text.setSpan(

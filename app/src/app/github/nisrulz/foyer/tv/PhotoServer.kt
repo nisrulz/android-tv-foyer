@@ -34,6 +34,7 @@ import java.net.URLDecoder
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 
 /**
  * Photo server. Plain HTTP on a saved port, for the phone and laptop on the same Wi-Fi.
@@ -50,6 +51,9 @@ internal class PhotoServer private constructor(context: Context) {
     private var port = DEFAULT_PORT
 
     private val workers = Executors.newFixedThreadPool(4)
+
+    /** Caps peak memory: each decode holds a full bitmap until its JPEG is ready. */
+    private val thumbPermits = Semaphore(THUMB_PARALLEL)
 
     /**
      * Binds the saved port. If another app already holds it, the next free port is
@@ -123,13 +127,17 @@ internal class PhotoServer private constructor(context: Context) {
                 method == "GET" && path.startsWith("/manifest.webmanifest") ->
                     writeText(out, "manifest.webmanifest", "application/manifest+json",
                         pageTitle(context), tvName(context))
+                method == "GET" && path.startsWith("/style.css") ->
+                    writeAsset(out, "style.css", "text/css; charset=utf-8", 0)
+                method == "GET" && path.startsWith("/script.js") ->
+                    writeAsset(out, "script.js", "application/javascript; charset=utf-8", 0)
                 method == "GET" && path.startsWith("/icon-192.png") ->
                     writeAsset(out, "icon-192.png", "image/png", 86400)
                 method == "GET" && path.startsWith("/icon-512.png") ->
                     writeAsset(out, "icon-512.png", "image/png", 86400)
                 method == "GET" && path.startsWith("/apple-touch-icon.png") ->
                     writeAsset(out, "apple-touch-icon.png", "image/png", 86400)
-                method == "GET" && path.startsWith("/thumb") -> handleThumb(out, path)
+                method == "GET" && path.startsWith("/thumb") -> handleThumb(out, path, headers)
                 method == "GET" && path == "/count" ->
                     writeResponse(out, 200, "text/plain", PhotoStore.images(context).size.toString())
                 method == "GET" && path.startsWith("/settings.json") ->
@@ -247,6 +255,7 @@ internal class PhotoServer private constructor(context: Context) {
             return
         }
 
+        PhotoStore.invalidate()
         PhotoStore.addToSelection(context, target.absolutePath)
         writeResponse(out, 200, "text/plain", "ok")
     }
@@ -287,29 +296,61 @@ internal class PhotoServer private constructor(context: Context) {
         }
         val absolute = file.absolutePath
         val deleted = file.delete()
-        if (deleted) PhotoStore.forget(context, absolute)
+        if (deleted) {
+            PhotoStore.forget(context, absolute)
+            PhotoStore.invalidate()
+        }
         writeResponse(out, if (deleted) 200 else 500, "text/plain",
             if (deleted) "ok" else "cannot delete")
     }
 
-    private fun handleThumb(out: OutputStream, path: String) {
+    /**
+     * One preview. The peak memory is small: the image is decoded near tile size,
+     * and only [THUMB_PARALLEL] decodes may run at once. Two at once keeps a
+     * low-memory TV alive while the page fills its grid.
+     */
+    private fun handleThumb(out: OutputStream, path: String, headers: Map<String, String>) {
         val file = resolve(queryParam(path, "name"))
         if (file == null) {
             writeResponse(out, 404, "text/plain", "not found")
             return
         }
-        val bitmap = PhotoStore.decode(file.absolutePath, 560, 560)
-        if (bitmap == null) {
-            writeResponse(out, 500, "text/plain", "cannot read image")
+        val tag = "\"" + file.length().toString(16) + "-" +
+                file.lastModified().toString(16) + "\""
+
+        // A photo keeps its name and its version, so the browser may cache it for long.
+        if (headers["if-none-match"] == tag) {
+            val head = "HTTP/1.0 304 Not Modified\r\n" +
+                    "ETag: $tag\r\n" +
+                    "Cache-Control: max-age=$THUMB_MAX_AGE\r\n" +
+                    "Connection: close\r\n\r\n"
+            out.write(head.toByteArray(Charsets.UTF_8))
+            out.flush()
             return
         }
-        val buffer = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 70, buffer)
-        bitmap.recycle()
-        val bytes = buffer.toByteArray()
+
+        thumbPermits.acquire()
+        val bytes = try {
+            val bitmap = PhotoStore.decode(file.absolutePath, THUMB_SIZE, THUMB_SIZE)
+            if (bitmap == null) {
+                writeResponse(out, 500, "text/plain", "cannot read image")
+                return
+            }
+            val buffer = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 72, buffer)
+            bitmap.recycle()
+            buffer.toByteArray()
+        } catch (error: Exception) {
+            writeResponse(out, 500, "text/plain", "cannot read image")
+            return
+        } finally {
+            thumbPermits.release()
+        }
+
         val head = "HTTP/1.0 200 OK\r\n" +
                 "Content-Type: image/jpeg\r\n" +
-                "Cache-Control: max-age=30\r\n" +
+                "ETag: $tag\r\n" +
+                "Cache-Control: max-age=$THUMB_MAX_AGE\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
                 "Connection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.UTF_8))
@@ -325,7 +366,8 @@ internal class PhotoServer private constructor(context: Context) {
             val file = File(photo)
             if (i > 0) json.append(',')
             json.append("{\"name\":\"").append(escape(file.name)).append("\",")
-                .append("\"selected\":").append(selected.contains(photo)).append('}')
+                .append("\"selected\":").append(selected.contains(photo)).append(',')
+                .append("\"v\":").append(file.lastModified()).append('}')
         }
         json.append(']')
         return json.toString()
@@ -379,6 +421,15 @@ internal class PhotoServer private constructor(context: Context) {
 
         private const val MAX_UPLOAD = 30L * 1024 * 1024
         private const val UPLOAD_DIR = "/sdcard/Pictures/Slideshow"
+
+        /** Tiles are at most 174 px wide, so 400 px covers a 2x screen. */
+        private const val THUMB_SIZE = 400
+
+        /** One photo version never changes, so the browser may keep the preview. */
+        private const val THUMB_MAX_AGE = 86400
+
+        /** Two decodes at once keep the peak small on a 1 GB TV. */
+        private const val THUMB_PARALLEL = 2
 
         @Volatile
         private var instance: PhotoServer? = null
@@ -458,7 +509,7 @@ internal class PhotoServer private constructor(context: Context) {
 
         private fun writeResponse(out: OutputStream, code: Int, type: String, body: String) {
             val bytes = body.toByteArray(Charsets.UTF_8)
-            val head = "HTTP/1.0 $code OK\r\n" +
+            val head = "HTTP/1.0 $code ${reason(code)}\r\n" +
                     "Content-Type: $type\r\n" +
                     "Content-Length: ${bytes.size}\r\n" +
                     "Cache-Control: no-store\r\n" +
@@ -466,6 +517,16 @@ internal class PhotoServer private constructor(context: Context) {
             out.write(head.toByteArray(Charsets.UTF_8))
             out.write(bytes)
             out.flush()
+        }
+
+        private fun reason(code: Int): String = when (code) {
+            200 -> "OK"
+            304 -> "Not Modified"
+            400 -> "Bad Request"
+            404 -> "Not Found"
+            413 -> "Payload Too Large"
+            500 -> "Internal Server Error"
+            else -> "OK"
         }
 
         fun address(): String? {

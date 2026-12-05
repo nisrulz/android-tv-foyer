@@ -39,11 +39,21 @@ internal class AppCatalog(
 
     private val pm: PackageManager = context.packageManager
 
+    /** The package list changes rarely, so a resume does not reload every icon. */
+    private var cached: List<AppEntry> = emptyList()
+    private var cachedAt = 0L
+
     fun load(): List<AppEntry> {
+        val now = System.currentTimeMillis()
+        val age = now - cachedAt
+        if (age >= 0 && age < CACHE_MS) return cached
         // Leanback is the TV category. Some boxes only register the phone one.
         val resolved = query(Intent.CATEGORY_LEANBACK_LAUNCHER)
             .ifEmpty { query(Intent.CATEGORY_LAUNCHER) }
-        return (entries(resolved) + listOfNotNull(settingsTile())).sortedWith(order())
+        val list = (entries(resolved) + listOfNotNull(settingsTile())).sortedWith(order())
+        cached = list
+        cachedAt = now
+        return list
     }
 
     private fun entries(resolved: List<ResolveInfo>): List<AppEntry> {
@@ -120,5 +130,10 @@ internal class AppCatalog(
         } catch (ignored: Exception) {
             null
         }
+    }
+
+    private companion object {
+        /** One package query per minute. A resume is much more frequent than an install. */
+        private const val CACHE_MS = 60000L
     }
 }

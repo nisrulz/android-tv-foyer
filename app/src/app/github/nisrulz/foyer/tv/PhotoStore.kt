@@ -37,19 +37,43 @@ internal object PhotoStore {
     private const val USAGE_PREFIX = "u:"
     private const val MAX_PHOTOS = 500
 
+    /** How long one folder scan is reused. */
+    private const val SCAN_TTL_MS = 3000L
+
+    /** Hard cap on a decoded bitmap, about 24 MB at RGB_565. */
+    private const val MAX_DECODE_PIXELS = 12_000_000L
+
     private val FOLDERS = arrayOf("/sdcard/Pictures", "/sdcard/DCIM", "/sdcard/Download")
     private val EXTENSIONS = arrayOf(".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+    /** The card reads the folders for every thumbnail, so one scan serves them all. */
+    @Volatile
+    private var scanCache: List<String> = emptyList()
+
+    @Volatile
+    private var scanAt = 0L
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    @Synchronized
     fun images(context: Context): List<String> {
+        val now = System.currentTimeMillis()
+        val age = now - scanAt
+        if (age >= 0 && age < SCAN_TTL_MS) return scanCache
         val found = mutableListOf<String>()
         for (folder in FOLDERS) {
             collect(File(folder), found, 0)
         }
         found.sort()
+        scanCache = found
+        scanAt = now
         return found
+    }
+
+    /** The file list changed. The next read scans again. */
+    fun invalidate() {
+        scanAt = 0L
     }
 
     private fun collect(dir: File, out: MutableList<String>, depth: Int) {
@@ -141,7 +165,9 @@ internal object PhotoStore {
             .apply()
     }
 
+    /** Decode at the size the view needs. Never blow up memory on a huge source. */
     fun decode(path: String, requestedWidth: Int, requestedHeight: Int): Bitmap? {
+        if (requestedWidth <= 0 || requestedHeight <= 0) return null
         val bounds = BitmapFactory.Options()
         bounds.inJustDecodeBounds = true
         BitmapFactory.decodeFile(path, bounds)
@@ -153,6 +179,12 @@ internal object PhotoStore {
         ) {
             sample *= 2
         }
+        // A panorama or a huge scan can pass the rule above and still need 50 MB.
+        while (bounds.outWidth.toLong() / sample * (bounds.outHeight.toLong() / sample) >
+            MAX_DECODE_PIXELS
+        ) {
+            sample *= 2
+        }
 
         val options = BitmapFactory.Options()
         options.inSampleSize = sample
@@ -160,6 +192,8 @@ internal object PhotoStore {
         return try {
             BitmapFactory.decodeFile(path, options)
         } catch (error: OutOfMemoryError) {
+            null
+        } catch (error: Exception) {
             null
         }
     }
