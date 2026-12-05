@@ -146,7 +146,7 @@ Look at the screenshot. A passing `verify.sh` with a broken screen means the lay
 
 ### 6. Hand over
 
-Open the transfer button on the TV. It shows one large QR code, the LAN address in orange, and the photo count. Scan it, or type the address on a laptop. The page is `http://<tv-ip>:<port>` on plain HTTP.
+Open the transfer button on the TV. The left pane shows one large QR code. The right pane shows the LAN address in orange, the four-word passphrase in blue, short steps, and a **New passphrase** button. Scan the code, or open the address on a laptop and type the words.
 
 ## Failure routing
 
@@ -174,26 +174,39 @@ Run `scripts/doctor.sh <serial>` first. It names the failing layer. If the cause
 
 ## Web contract
 
+Every route needs the passphrase that the QR link carries (`?k=`), the `foyer_token`
+cookie, or an `X-Foyer-Token` header. The login page, the page shell, and the
+icons are public. `Host` must be one of the TV's own addresses, and a cross-site
+`Origin` is refused. This blocks DNS rebinding and CSRF.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/` | Page from `app/assets/index.html`, with `__TITLE__`, `__CREDIT__`, `__URL__` filled |
-| GET | `/style.css` | Page styles |
-| GET | `/script.js` | Page code |
-| GET | `/photos.json` | `[{"name":"...","selected":true,"v":1764...}]` |
+| GET | `/` | Page from `app/assets/index.html` after unlock, with `__TITLE__`, `__CREDIT__`, `__URL__` filled, and the cookie set. Without the passphrase it serves `login.html` with `401` |
+| POST | `/unlock` | Form field `pass`; a correct passphrase sets the cookie and redirects to `/?k=<words>`, so the page also opens when cookies are blocked |
+| GET | `/unlock` | Redirects to `/` (login page or app, depending on the cookie) |
+| GET | `/style.css` | Page styles (public) |
+| GET | `/script.js` | Page code (public) |
+| GET | `/photos.json` | `[{"name":"...","selected":true,"del":false,"v":1764...}]` |
 | GET | `/thumb?name=&v=` | 400 px JPEG, `ETag`, cached for a day |
 | GET | `/count` | Number of photos |
-| GET | `/settings.json` | `{"idle_ms":60000}` |
-| GET | `/manifest.webmanifest` | Name and icons for "Add to Home screen" |
-| GET | `/icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png` | Icons |
-| POST | `/upload?name=` | Raw body, max 30 MB |
+| GET | `/settings.json` | `{"idle_ms":60000,"debug":false}` |
+| GET | `/manifest.webmanifest` | Name and icons for "Add to Home screen" (public) |
+| GET | `/icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png` | Icons (public) |
+| POST | `/upload?name=` | Raw body, max 30 MB, image bytes only |
 | POST | `/select?name=&on=0\|1` | Include or exclude |
-| POST | `/delete?name=` | Delete the file and forget it |
+| POST | `/delete?name=` | Delete an upload; other photos are refused |
 | POST | `/idle?ms=` | Auto-slideshow timeout, `0` off |
+| POST | `/debug?on=0\|1` | Debug logs, off by default |
 
 Server facts worth keeping:
 
-- Plain `ServerSocket`, four workers, one request per connection. No HTTPS: a hand-installed CA does not clear the warning in Chrome for Android.
+- Plain `ServerSocket`, four workers, at most 16 open sockets, one request per connection, 8 KB line limit.
 - Port starts at 8488, then walks up if taken, and is saved in prefs as `port` so the address never moves.
+- A four-word passphrase (about 36 bits) is created once and kept in prefs as `token`. It is shown in the QR link and on the transfer screen.
+- New passphrase replaces `token` in prefs. Old links and old cookies fail on the next request.
+- A wrong passphrase waits 250 ms before the reply, so a guess loop is slow.
+- Debug logs are off by default. The page settings toggle writes `debug` in prefs. When it is on, `adb logcat -s Foyer` shows requests, unlock results and failed connections.
+- Uploads: one at a time, max 500 files and 1 GB in `/sdcard/Pictures/Slideshow`, at least 256 MB left on the device.
 - Four launch counters per app in prefs sort the app row by use.
 - Uploads stream to `/sdcard/Pictures/Slideshow/`. Scanned folders: `Pictures`, `DCIM`, `Download`.
 - The page follows the system theme on a first visit, then remembers the choice in `localStorage`.
@@ -211,7 +224,7 @@ Each one was a round of feedback. Change them only with a screenshot to prove th
 7. **Settings gets a tile.** After the stock launcher is gone, nothing else exposes the system settings app.
 8. **Labels get room.** Fallback cards budget icon plus label plus padding, and set `includeFontPadding(false)`.
 9. **Landscape fills, portrait is letterboxed.** `CENTER_CROP` versus `FIT_CENTER`, chosen per bitmap. Never rotate.
-10. **The QR screen is one big code plus the URL in text.** A laptop cannot scan.
+10. **The QR screen is two panes.** Code on the left, address and passphrase on the right. A laptop cannot scan, so the passphrase must be readable.
 11. **The QR screen holds the idle timer.** `holdSlideshow` in `onResume`, cleared in `onPause`.
 12. **Sizes come from the panel, not from a model.** `scale = heightPx / 720`, clamped 0.8-2.0.
 13. **No `letterSpacing`, no emoji.** Mi TV firmware drops every word after the first when letter spacing is set, and never paints an emoji in a `TextView`. Use plain title case text.

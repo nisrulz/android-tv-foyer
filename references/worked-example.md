@@ -57,7 +57,7 @@ Removed on this TV: all Xiaomi telemetry, PatchWall, Play Movies/Games, recommen
 | --- | --- |
 | `MainActivity` | HOME activity. Wallpaper slideshow, clock, usage-sorted app row, transfer menu, idle timer, HTTP server bootstrap |
 | `SlideshowActivity` | Full-screen photo mode, D-pad left/right, Back exits |
-| `SendActivity` | One large QR code plus short steps. Holds the idle timer while it is open |
+| `SendActivity` | Two panes: a large QR code, plus short steps, the address, the passphrase, and a New passphrase button. Holds the idle timer while it is open |
 | `PhotoServer` | Plain HTTP server on the saved port (default 8488): page, upload, select, delete, thumbnails, settings, page title |
 | `PhotoStore` | File scan, selection prefs, bitmap decode, idle prefs |
 | `QrCode` | Self-contained QR encoder (byte mode, level L, versions 1-4) |
@@ -73,7 +73,7 @@ Layout constants worth keeping:
 - Top buttons: 56 dp vector glyph on a 40% black circle; focus fills the circle with accent blue, glyph stays white.
 - Photo scale: `CENTER_CROP` when width >= height, `FIT_CENTER` otherwise. Same rule on the wallpaper and in the slideshow.
 - Corner blur scale: the `max` scale for landscape photos, the `min` scale for portrait photos, mapped into the fit rectangle.
-- QR screen: 232 dp code, 10 dp white border, three instruction lines, the URL in orange, photo count, Back hint.
+- QR screen: left pane with a 300 dp max code and a 10 dp white border; right pane with three instruction lines, the URL in orange, the four-word passphrase in blue, photo count, Back hint.
 
 ## Storage and prefs
 

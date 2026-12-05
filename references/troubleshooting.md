@@ -207,13 +207,13 @@ The corner blur needed the same rule. It maps the wallpaper corner through the f
 
 The codes were given 260 dp and 220 dp, with 10 dp and 8 dp padding, so they looked uneven.
 
-Fix: one constant for both, one padding constant, and a fixed-height instruction block so the two panes line up. When the certificate flow was dropped, the second pane lost its purpose and the screen became one large code.
+Fix: one constant for both, one padding constant, and a fixed-height instruction block so the two panes line up. When the certificate flow was dropped, the second pane lost its purpose and the screen became one large code. The passphrase brought a second pane back; it holds text, not a second code, so there is still one code constant.
 
 ## 22. Port 8080 is not unique enough
 
 8080 is the first port every router, NAS and dev server takes. Several TVs in one home would fight over it, and a bookmark would collide.
 
-Fix: default to 8488. On first start the app binds 8488, saves it as `port` in `foyer.xml`, and reuses that value on every later boot. If 8488 is taken, it walks up to the next free port and saves that instead, so the address is stable from then on. Nothing in the UI hardcodes the port: the QR code and the URL text both read `PhotoServer.localUrl()`.
+Fix: default to 8488. On first start the app binds 8488, saves it as `port` in `foyer.xml`, and reuses that value on every later boot. If 8488 is taken, it walks up to the next free port and saves that instead, so the address is stable from then on. Nothing in the UI hardcodes the port: the QR code reads `PhotoServer.localUrl(context)` and the address text drops its `?k=` part.
 
 ## 23. The page title was the same on every TV
 
@@ -231,7 +231,7 @@ Fix: column floor 136 px on a phone, 158 px at 820 px, 174 px at 1120 px. `/thum
 
 The QR screen only had the code, so a laptop user had nothing to type.
 
-Fix: print the address below the steps in monospace orange (`#FFA24C`) on a soft orange pill. It comes from the same `localUrl()` call as the code, so the two never disagree.
+Fix: show the address in monospace orange (`#FFA24C`) on a soft orange pill, and the four-word passphrase in blue on the same pane. The address comes from `localUrl(context)` with the `?k=` part removed, so the two never disagree.
 
 ## 26. Preview tiles had black bars
 
@@ -263,4 +263,4 @@ Fix: move every literal colour into a CSS variable, then add an `html[data-theme
 
 Fixed pixel values worked on the 720p test unit and broke elsewhere: the row ate a fifth of the screen, the clock was tiny on a 1080p panel, and the QR code could overflow a short panel.
 
-Fix: derive sizes from `getResources().getDisplayMetrics()`. `scale = heightPx / 720`, clamped 0.8-2.0, multiplies the clock, date, hint, top buttons and their margins. `rowHeight` is 20% of the panel height with a `dp(72)` floor. The card is `(rowHeight - 8dp screen gap - 2 * 10dp row gap) / 1.12` tall, so the focused zoom always has room. The QR code is `min(232 dp, 46% of height)`. Nothing depends on the model or the brand.
+Fix: derive sizes from `getResources().getDisplayMetrics()`. `scale = heightPx / 720`, clamped 0.8-2.0, multiplies the clock, date, hint, top buttons and their margins. `rowHeight` is 20% of the panel height with a `dp(72)` floor. The card is `(rowHeight - 8dp screen gap - 2 * 10dp row gap) / 1.12` tall, so the focused zoom always has room. The QR code is `min(300 dp, 55% of height, 38% of width)` inside the left pane. Nothing depends on the model or the brand.

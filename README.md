@@ -6,7 +6,7 @@
 
 Foyer replaces the stock Android TV launcher with a photo frame. Your family's slideshow is the wallpaper, the clock is quiet, and one short row holds the apps you really use. A page on your home Wi-Fi lets any phone add and pick photos.
 
-No account. No cloud. No analytics. Nothing leaves your network.
+No account. No cloud. No analytics. Nothing leaves your network. The photo page is locked to a four-word passphrase that only the TV shows.
 
 ## What you get
 
@@ -14,6 +14,7 @@ No account. No cloud. No analytics. Nothing leaves your network.
 - **One short app row.** Sorted by what you open. Play Store and Settings stay at the end.
 - **Slideshow.** The remote switches photos at once. It starts alone after the TV sits idle.
 - **Photos from a phone.** Scan the QR on the TV, pick photos, watch the progress.
+- **A fresh passphrase.** Choose New passphrase on the TV. The old link and any open page stop at once.
 - **Debloat.** Removes vendor tracking and ads. Every removal has a rollback.
 - **Tiny.** About 70 KB. Kotlin. No Gradle, no AndroidX, no background services.
 - **One APK for every supported TV.** No native code, so ARM and x86 both run the same file.
