@@ -1,6 +1,6 @@
-# Foyer
-
 ![Banner](img/banner.webp)
+
+# Foyer
 
 **A calm, fast home screen for Android TV. Your photos, not their ads.**
 
