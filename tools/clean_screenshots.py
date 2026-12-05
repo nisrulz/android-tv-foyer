@@ -21,6 +21,15 @@ URL_BAND = (1225, 1300, 1545, 1336)   # address line inside the settings dialog
 URL_LEFT = 1238
 URL_BOTTOM = 1327
 
+# Phone captures (Pixel 7). Same idea, smaller type.
+PHONE_CROP = (116, 225, 808, 1692)
+PHONE_ADDRESS_BAND = (244, 253, 452, 292)
+PHONE_ADDRESS_LEFT = 248
+PHONE_ADDRESS_BOTTOM = 286
+PHONE_DIALOG_BAND = (140, 1430, 392, 1460)
+PHONE_DIALOG_LEFT = 145
+PHONE_DIALOG_BOTTOM = 1452
+
 
 def mask_qr(image: Image.Image) -> None:
     """Paint a fresh QR for the demo address on the same grid."""
@@ -64,6 +73,27 @@ def mask_dialog_url(image: Image.Image) -> None:
     draw.text((URL_LEFT, URL_BOTTOM - box[3]), DEMO, font=font, fill=(140, 144, 153))
 
 
+def mask_phone_address(image: Image.Image) -> None:
+    """Swap the address in the phone browser bar, keep the warning triangle."""
+    draw = ImageDraw.Draw(image)
+    draw.rectangle(PHONE_ADDRESS_BAND, fill=(55, 31, 6))
+    font = fit_font("SFNS.ttf", DEMO, width=196, height=30)
+    box = draw.textbbox((0, 0), DEMO, font=font)
+    draw.text((PHONE_ADDRESS_LEFT, PHONE_ADDRESS_BOTTOM - box[3]), DEMO,
+              font=font, fill=(200, 162, 127))
+
+
+def mask_phone_dialog(image: Image.Image) -> None:
+    """Swap the address line in the phone settings sheet."""
+    draw = ImageDraw.Draw(image)
+    background = image.getpixel((PHONE_DIALOG_BAND[2] + 20, PHONE_DIALOG_BAND[1] + 10))
+    draw.rectangle(PHONE_DIALOG_BAND, fill=background)
+    font = fit_font("SFNS.ttf", DEMO, width=237, height=26)
+    box = draw.textbbox((0, 0), DEMO, font=font)
+    draw.text((PHONE_DIALOG_LEFT, PHONE_DIALOG_BOTTOM - box[3]), DEMO,
+              font=font, fill=(150, 150, 150))
+
+
 def fit_font(name: str, text: str, width: int, height: int) -> ImageFont.FreeTypeFont:
     """Largest size whose rendered text fits the width and the height."""
     path = f"/System/Library/Fonts/{name}"
@@ -84,8 +114,12 @@ def export(source: Path, target: Path, crop: tuple) -> None:
         mask_pill(image)
     if source.name == "sc_4.png":
         mask_dialog_url(image)
+    if source.name in ("sc1.png", "sc2.png"):
+        mask_phone_address(image)
+    if source.name == "sc2.png":
+        mask_phone_dialog(image)
     image = image.crop(crop)
-    width = 1600
+    width = 460 if "phone-" in target.name else 1600
     image = image.resize((width, round(image.height * width / image.width)), Image.LANCZOS)
     image.save(target, "WEBP", quality=85, method=6)
     print(f"{target.name}: {target.stat().st_size // 1024} KB, {image.size}")
@@ -99,6 +133,8 @@ def main() -> None:
         ("sc_2.png", "transfer.webp", (112, 140, 2671, 1579)),
         ("sc_3.png", "phone.webp", (132, 235, 3114, 1742)),
         ("sc_4.png", "settings.webp", (132, 235, 3114, 1742)),
+        ("sc1.png", "phone-home.webp", PHONE_CROP),
+        ("sc2.png", "phone-timer.webp", PHONE_CROP),
     ]
     for source, target, crop in jobs:
         origin = IMG / source

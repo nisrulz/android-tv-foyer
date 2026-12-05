@@ -22,9 +22,13 @@ No account. No cloud. No analytics. Nothing leaves your network.
 | --- | --- |
 | ![The TV home screen with the clock and app strip](img/home.webp) | ![The QR screen that opens the phone page](img/transfer.webp) |
 
-| Phone or laptop page | Slideshow timer |
+| Desktop Page | Slideshow timer |
 | --- | --- |
 | ![The web page for choosing photos](img/phone.webp) | ![The idle timer settings](img/settings.webp) |
+
+| Phone: choose photos | Phone: slideshow timer |
+| --- | --- |
+| <img src="img/phone-home.webp" width="300" alt="The photo page on a phone"> | <img src="img/phone-timer.webp" width="300" alt="The slideshow timer on a phone"> |
 
 The screenshots use a demo address (`192.168.1.50`). Your TV shows its own.
 
