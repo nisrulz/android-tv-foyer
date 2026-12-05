@@ -1,5 +1,7 @@
 # Foyer
 
+![Banner](img/banner.webp)
+
 **A calm, fast home screen for Android TV. Your photos, not their ads.**
 
 Foyer replaces the stock Android TV launcher with a photo frame. Your family's slideshow is the wallpaper, the clock is quiet, and one short row holds the apps you really use. A page on your home Wi-Fi lets any phone add and pick photos.
