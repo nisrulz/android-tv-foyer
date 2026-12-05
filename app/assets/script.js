@@ -6,7 +6,7 @@ count=document.getElementById('count'),drop=document.getElementById('drop'),
 chips=document.getElementById('chips'),custom=document.getElementById('custom'),
 saveCustom=document.getElementById('saveCustom'),timerStatus=document.getElementById('timerStatus'),
 sheet=document.getElementById('sheet'),debugBtn=document.getElementById('debugBtn'),
-debugState=document.getElementById('debugState');
+debugState=document.getElementById('debugState'),folderChips=document.getElementById('folders');
 
 var selected=[];
 var tvPhotos=[];
@@ -17,6 +17,7 @@ var debugOn=false;
 /* The QR link carries the token. Send it with every call, even if the cookie is blocked. */
 var TOKEN='';
 try{TOKEN=new URLSearchParams(location.search).get('k')||'';}catch(e){}
+if(TOKEN){try{history.replaceState(null,'',location.pathname);}catch(e){}}
 function api(url){
   if(!TOKEN)return url;
   return url+(url.indexOf('?')<0?'?':'&')+'k='+encodeURIComponent(TOKEN);
@@ -101,8 +102,33 @@ function loadTimer(){
     idleMs=Number(s.idle_ms)||0;
     debugOn=!!s.debug;
     paintDebug();
+    paintFolders(s.folders);
     paintTimer();
   }).catch(function(){timerStatus.textContent='Cannot read the timer.';});
+}
+
+function paintFolders(list){
+  folderChips.innerHTML='';
+  if(!list||!list.length){
+    var empty=document.createElement('span');
+    empty.className='muted';
+    empty.textContent='No photo folders found.';
+    folderChips.appendChild(empty);
+    return;
+  }
+  list.forEach(function(f){
+    var chip=document.createElement('button');
+    chip.type='button';
+    chip.className='chip'+(f.on?' on':'');
+    chip.textContent=f.name;
+    chip.onclick=function(){
+      var next=!f.on;
+      f.on=next;
+      chip.className='chip'+(next?' on':'');
+      post('/folder?name='+encodeURIComponent(f.name)+'&on='+(next?'1':'0'));
+    };
+    folderChips.appendChild(chip);
+  });
 }
 
 function paintDebug(){

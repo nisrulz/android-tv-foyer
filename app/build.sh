@@ -45,6 +45,10 @@ fi
   exit 1
 }
 
+echo "kotlinc   $("$KOTLINC" -version 2>&1 | head -1)"
+echo "tools     $(basename "$BT")"
+echo "android   $AJ"
+
 # Intermediates go to a temp dir. The APK is the only file left in the repo.
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/foyer-build-XXXXXX")"
 mkdir -p "$WORK/dex"
@@ -71,8 +75,11 @@ cp "$WORK/base.apk" "$WORK/unaligned.apk"
 zip -q -j "$WORK/unaligned.apk" "$WORK/dex/classes.dex"
 
 "$BT/zipalign" -f 4 "$WORK/unaligned.apk" "$WORK/aligned.apk"
-"$BT/apksigner" sign --ks "${KEYSTORE:-$HOME/.android/debug.keystore}" \
-  --ks-pass pass:android --key-pass pass:android \
+KS="${KEYSTORE:-$HOME/.android/debug.keystore}"
+KS_PASS="${KS_PASS:-android}"
+KEY_PASS="${KEY_PASS:-$KS_PASS}"
+"$BT/apksigner" sign --ks "$KS" \
+  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
   --out foyer.apk "$WORK/aligned.apk"
 
 "$BT/apksigner" verify --print-certs foyer.apk | head -2

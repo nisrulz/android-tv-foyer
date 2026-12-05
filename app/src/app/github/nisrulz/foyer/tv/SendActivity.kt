@@ -264,6 +264,7 @@ class SendActivity : Activity() {
             .setNegativeButton("Cancel") { _, _ -> regen.requestFocus() }
             .setPositiveButton("New passphrase") { _, _ ->
                 PhotoStore.regenerateToken(this)
+                PhotoStore.audit(this, "passphrase regenerated")
                 refresh()
                 Toast.makeText(this, "New passphrase ready. Scan the code again.",
                     Toast.LENGTH_LONG).show()

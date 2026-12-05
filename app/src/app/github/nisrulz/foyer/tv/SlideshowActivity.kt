@@ -181,7 +181,7 @@ class SlideshowActivity : Activity() {
         worker.execute {
             val width = resources.displayMetrics.widthPixels
             val height = resources.displayMetrics.heightPixels
-            val bitmap = PhotoStore.decode(path, width, height) ?: return@execute
+            val bitmap = PhotoStore.decode(this@SlideshowActivity, path, width, height) ?: return@execute
             runOnUiThread {
                 if (id != request || isFinishing) {
                     // A newer photo was asked for while this one decoded.

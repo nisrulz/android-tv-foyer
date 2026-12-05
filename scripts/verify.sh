@@ -42,22 +42,13 @@ esac
 
 head1 "Permissions"
 SDK="$(prop "$SERIAL" ro.build.version.sdk)"
-if [ -n "$SDK" ] && [ "$SDK" -ge 30 ]; then
-  if aadb "$SERIAL" shell appops get "$PKG" MANAGE_EXTERNAL_STORAGE 2>/dev/null \
-      | grep -q "MANAGE_EXTERNAL_STORAGE: allow"; then
-    ok "all files access granted"
-  else
-    fail "all files access missing"
-    hint "run: adb -s $SERIAL shell appops set $PKG MANAGE_EXTERNAL_STORAGE allow"
-  fi
+PERM="READ_EXTERNAL_STORAGE"
+[ -n "$SDK" ] && [ "$SDK" -ge 33 ] && PERM="READ_MEDIA_IMAGES"
+if aadb "$SERIAL" shell dumpsys package "$PKG" | grep -q "android.permission.$PERM: granted=true"; then
+  ok "$PERM granted"
 else
-  for perm in READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE; do
-    if aadb "$SERIAL" shell dumpsys package "$PKG" | grep -q "android.permission.$perm: granted=true"; then
-      ok "$perm granted"
-    else
-      fail "$perm missing. Run: adb -s $SERIAL shell pm grant $PKG android.permission.$perm"
-    fi
-  done
+  fail "$PERM missing"
+  hint "run: adb -s $SERIAL shell pm grant $PKG android.permission.$PERM"
 fi
 
 head1 "Foreground"

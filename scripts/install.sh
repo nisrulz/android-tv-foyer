@@ -47,22 +47,13 @@ esac
 
 head1 "Permissions"
 SDK="$(prop "$SERIAL" ro.build.version.sdk)"
-if [ -n "$SDK" ] && [ "$SDK" -ge 30 ]; then
-  # Android 11 and newer: direct file access needs All files access.
-  if aadb "$SERIAL" shell appops set "$PKG" MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1; then
-    ok "granted all files access"
-  else
-    warn "could not grant all files access"
-    hint "on the TV: Settings -> Apps -> Foyer -> All files access"
-  fi
+PERM="READ_EXTERNAL_STORAGE"
+[ -n "$SDK" ] && [ "$SDK" -ge 33 ] && PERM="READ_MEDIA_IMAGES"
+if aadb "$SERIAL" shell pm grant "$PKG" "android.permission.$PERM" >/dev/null 2>&1; then
+  ok "granted $PERM"
 else
-  for perm in READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE; do
-    if aadb "$SERIAL" shell pm grant "$PKG" "android.permission.$perm" >/dev/null 2>&1; then
-      ok "granted $perm"
-    else
-      warn "could not grant $perm (already granted, or the ROM refuses)"
-    fi
-  done
+  warn "could not grant $PERM"
+  hint "on the TV: Settings -> Apps -> Foyer -> Photos and media"
 fi
 
 head1 "Home"

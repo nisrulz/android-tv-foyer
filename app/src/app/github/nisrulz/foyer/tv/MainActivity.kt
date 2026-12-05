@@ -22,7 +22,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -87,6 +86,7 @@ class MainActivity : Activity() {
         )
         setContentView(screen)
         requestStorageIfNeeded()
+        if (hasStorageAccess()) migrateUploads()
         PhotoServer.start(this)
     }
 
@@ -127,8 +127,7 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_STORAGE) {
-            refreshPhotos()
-            screen.clock.showHint(hintText())
+            migrateUploads()
         }
     }
 
@@ -152,27 +151,38 @@ class MainActivity : Activity() {
 
     private fun hintText(): String? = when {
         photos.isNotEmpty() -> null
-        !hasStorageAccess() -> "Allow all files access for Foyer in Settings"
+        !hasStorageAccess() -> "Allow photo access for Foyer in Settings"
         else -> "Scan the QR code to add photos"
     }
 
-    private fun hasStorageAccess(): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+    private fun photoPermission(): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
         } else {
-            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
-                    PackageManager.PERMISSION_GRANTED
+            Manifest.permission.READ_EXTERNAL_STORAGE
         }
 
+    private fun hasStorageAccess(): Boolean =
+        checkSelfPermission(photoPermission()) == PackageManager.PERMISSION_GRANTED
+
     private fun requestStorageIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) !=
-            PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(photoPermission()) != PackageManager.PERMISSION_GRANTED
         ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), REQUEST_STORAGE)
+            requestPermissions(arrayOf(photoPermission()), REQUEST_STORAGE)
         }
+    }
+
+    private fun migrateUploads() {
+        Thread({
+            PhotoStore.migrateUploads(this)
+            runOnUiThread {
+                if (!isFinishing) {
+                    refreshPhotos()
+                    screen.clock.showHint(hintText())
+                }
+            }
+        }, "photo-migrate").start()
     }
 
     private fun scheduleIdle() {

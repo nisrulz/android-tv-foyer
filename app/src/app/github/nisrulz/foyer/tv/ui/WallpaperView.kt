@@ -90,7 +90,7 @@ internal class WallpaperView(context: Context) : FrameLayout(context) {
         worker.execute {
             val width = resources.displayMetrics.widthPixels
             val height = resources.displayMetrics.heightPixels
-            val bitmap = PhotoStore.decode(path, width, height)
+            val bitmap = PhotoStore.decode(context, path, width, height)
             if (bitmap == null || id != request) {
                 bitmap?.recycle()
                 return@execute

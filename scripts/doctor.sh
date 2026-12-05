@@ -62,6 +62,10 @@ say "abi         $(prop "$SERIAL" ro.product.cpu.abi)"
 say "wm size     $(aadb "$SERIAL" shell wm size | tr -d '\r')"
 say "wm density  $(aadb "$SERIAL" shell wm density | tr -d '\r')"
 say "ip          $(tv_ip "$SERIAL")"
+ADB_TCP="$(prop "$SERIAL" service.adb.tcp.port)"
+if [ -n "$ADB_TCP" ] && [ "$ADB_TCP" != "-1" ]; then
+  warn "network ADB is on (port $ADB_TCP). Turn it off after setup: scripts/lockdown.sh $SERIAL"
+fi
 say "free /data  $(aadb "$SERIAL" shell df -h /data | tail -1 | awk '{print $4}')"
 SDK="$(prop "$SERIAL" ro.build.version.sdk)"
 if [ -n "$SDK" ] && [ "$SDK" -lt 24 ]; then
@@ -82,14 +86,14 @@ else
        hint "cmd package set-home-activity $PKG/.MainActivity"
        hint "if that prints Success and changes nothing: pm uninstall --user 0 <stock launcher>" ;;
   esac
-  for perm in READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE; do
-    if aadb "$SERIAL" shell dumpsys package "$PKG" | grep -q "android.permission.$perm: granted=true"; then
-      ok "permission $perm"
-    else
-      fail "permission $perm not granted"
-      hint "pm grant $PKG android.permission.$perm"
-    fi
-  done
+  PERM="READ_EXTERNAL_STORAGE"
+  [ -n "$SDK" ] && [ "$SDK" -ge 33 ] && PERM="READ_MEDIA_IMAGES"
+  if aadb "$SERIAL" shell dumpsys package "$PKG" | grep -q "android.permission.$PERM: granted=true"; then
+    ok "permission $PERM"
+  else
+    fail "permission $PERM not granted"
+    hint "pm grant $PKG android.permission.$PERM"
+  fi
   RESUMED="$(aadb "$SERIAL" shell dumpsys activity activities | grep -m1 mResumedActivity)"
   case "$RESUMED" in
     *"$PKG"*) ok "in foreground: $RESUMED" ;;
@@ -114,15 +118,16 @@ else
   else
     ok "http://$IP:$PORT answers"
     if [ -n "${FOYER_TOKEN:-}" ]; then
-      say "photos      $(curl -fsS -m 3 -H "X-Foyer-Token: $FOYER_TOKEN" "http://$IP:$PORT/count" 2>/dev/null)"
+      PHOTOS="$(curl -fsS -m 3 -H "X-Foyer-Token: $FOYER_TOKEN" "http://$IP:$PORT/count" 2>/dev/null)"
+      say "photos      ${PHOTOS:-unknown}"
       say "timer ms    $(curl -fsS -m 3 -H "X-Foyer-Token: $FOYER_TOKEN" "http://$IP:$PORT/settings.json" 2>/dev/null)"
+      if [ -n "$PHOTOS" ] && [ "$PHOTOS" -gt 0 ] 2>/dev/null; then
+        ok "photo library has images"
+      else
+        warn "no photos in the library yet"
+      fi
     else
       hint "set FOYER_TOKEN to read the photo count and timer; the QR link on the TV holds it"
-    fi
-    if aadb "$SERIAL" shell 'ls /sdcard/Pictures/Slideshow' 2>/dev/null | grep -qiE '\.(jpg|jpeg|png|webp|bmp)$'; then
-      ok "slideshow folder has images"
-    else
-      warn "no images in /sdcard/Pictures/Slideshow yet"
     fi
     if [ -n "$(command -v swift || true)" ] && [ "$(uname)" = "Darwin" ]; then
       hint "visual check: adb -s $SERIAL exec-out screencap -p > /tmp/home.png"

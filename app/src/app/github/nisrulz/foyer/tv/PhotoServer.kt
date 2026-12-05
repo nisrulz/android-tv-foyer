@@ -28,6 +28,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
@@ -72,9 +73,12 @@ internal class PhotoServer private constructor(context: Context) {
      * taken and saved, so this TV keeps the same address from then on.
      */
     private fun openSocket(): ServerSocket? {
+        val bind = address()
+            ?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
+            ?: return null
         val preferred = PhotoStore.port(context).takeIf { it > 0 } ?: DEFAULT_PORT
         for (candidate in preferred until minOf(preferred + 40, 65536)) {
-            runCatching { ServerSocket(candidate) }
+            runCatching { ServerSocket(candidate, BACKLOG, bind) }
                 .onSuccess { socket ->
                     port = candidate
                     PhotoStore.setPort(context, candidate)
@@ -227,9 +231,14 @@ internal class PhotoServer private constructor(context: Context) {
             method == "GET" && path.startsWith("/settings.json") ->
                 writeResponse(out, 200, "application/json",
                     "{\"idle_ms\":" + PhotoStore.idleMs(context) +
-                        ",\"debug\":" + PhotoStore.debugLogs(context) + "}")
+                        ",\"debug\":" + PhotoStore.debugLogs(context) +
+                        ",\"folders\":" + foldersJson() + "}")
+            method == "GET" && path.startsWith("/audit") ->
+                writeResponse(out, 200, "text/plain; charset=utf-8",
+                    PhotoStore.auditLog(context))
             method == "POST" && path.startsWith("/idle") -> handleIdle(out, path)
             method == "POST" && path.startsWith("/debug") -> handleDebug(out, path)
+            method == "POST" && path.startsWith("/folder") -> handleFolder(out, path)
             method == "GET" && (path == "/" || path.startsWith("/?")) -> {
                 if (!authorized(path, headers)) {
                     Thread.sleep(AUTH_FAIL_DELAY_MS)
@@ -490,7 +499,7 @@ internal class PhotoServer private constructor(context: Context) {
             return
         }
         try {
-            val dir = File(UPLOAD_DIR)
+            val dir = PhotoStore.uploadDir(context)
             if (!dir.exists() && !dir.mkdirs()) {
                 writeResponse(out, 507, "text/plain", "cannot create folder")
                 return
@@ -526,18 +535,46 @@ internal class PhotoServer private constructor(context: Context) {
                 writeResponse(out, 500, "text/plain", "upload interrupted")
                 return
             }
-            if (!looksLikeImage(target)) {
+            if (!cleanUpload(target)) {
                 target.delete()
+                PhotoStore.audit(context, "upload rejected ${target.name}")
                 writeResponse(out, 415, "text/plain", "not an image")
                 return
             }
 
             PhotoStore.invalidate()
             PhotoStore.addToSelection(context, target.absolutePath)
+            PhotoStore.audit(context, "upload ${target.name}")
             writeResponse(out, 200, "text/plain", "ok")
         } finally {
             uploadPermit.release()
         }
+    }
+
+    /**
+     * Decode and re-encode the upload. This rejects malformed images and strips
+     * EXIF and other metadata before the file is shown.
+     */
+    private fun cleanUpload(target: File): Boolean {
+        val bitmap = PhotoStore.decode(
+            context,
+            target.absolutePath,
+            UPLOAD_MAX_EDGE,
+            UPLOAD_MAX_EDGE,
+            Bitmap.Config.ARGB_8888
+        ) ?: return false
+        val format = if (target.name.endsWith(".png", ignoreCase = true)) {
+            Bitmap.CompressFormat.PNG
+        } else {
+            Bitmap.CompressFormat.JPEG
+        }
+        val saved = runCatching {
+            FileOutputStream(target).use { out ->
+                bitmap.compress(format, if (format == Bitmap.CompressFormat.PNG) 100 else 90, out)
+            }
+        }.getOrDefault(false)
+        bitmap.recycle()
+        return saved
     }
 
     private fun handleIdle(out: OutputStream, path: String) {
@@ -572,25 +609,45 @@ internal class PhotoServer private constructor(context: Context) {
         }
         PhotoStore.setDebugLogs(context, on)
         if (on) Log.d(TAG, "debug logs on")
+        PhotoStore.audit(context, "debug ${if (on) "on" else "off"}")
         writeResponse(out, 200, "text/plain", if (on) "on" else "off")
     }
 
-    private fun handleSelect(out: OutputStream, path: String) {
+    /** Turns one MediaStore bucket on or off for the slideshow. */
+    private fun handleFolder(out: OutputStream, path: String) {
         val name = queryParam(path, "name")
-        val on = queryParam(path, "on")
-        val file = resolve(name)
-        if (file == null) {
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it.length <= 120 }
+        if (name == null) {
+            writeResponse(out, 400, "text/plain", "missing folder")
+            return
+        }
+        val on = queryParam(path, "on") != "0"
+        PhotoStore.setFolder(context, name, on)
+        PhotoStore.audit(context, "folder ${if (on) "on" else "off"} $name")
+        writeResponse(out, 200, "text/plain", "ok")
+    }
+
+    private fun foldersJson(): String =
+        PhotoStore.folderStates(context).joinToString(prefix = "[", postfix = "]") { folder ->
+            "{\"name\":\"${jsonEscape(folder.name)}\",\"on\":${folder.on}}"
+        }
+
+    private fun handleSelect(out: OutputStream, path: String) {
+        val id = resolve(queryParam(path, "name"))
+        if (id == null) {
             writeResponse(out, 404, "text/plain", "not found")
             return
         }
-        val selected = on != "0"
-        PhotoStore.setSelected(context, file.absolutePath, selected)
+        val selected = queryParam(path, "on") != "0"
+        PhotoStore.setSelected(context, id, selected)
         writeResponse(out, 200, "text/plain", "ok")
     }
 
     private fun handleDelete(out: OutputStream, path: String) {
         val file = resolveUpload(queryParam(path, "name"))
         if (file == null) {
+            PhotoStore.audit(context, "delete refused")
             writeResponse(out, 403, "text/plain", "only uploaded photos can be deleted")
             return
         }
@@ -599,6 +656,7 @@ internal class PhotoServer private constructor(context: Context) {
         if (deleted) {
             PhotoStore.forget(context, absolute)
             PhotoStore.invalidate()
+            PhotoStore.audit(context, "delete ${file.name}")
         }
         writeResponse(out, if (deleted) 200 else 500, "text/plain",
             if (deleted) "ok" else "cannot delete")
@@ -610,13 +668,17 @@ internal class PhotoServer private constructor(context: Context) {
      * low-memory TV alive while the page fills its grid.
      */
     private fun handleThumb(out: OutputStream, path: String, headers: Map<String, String>) {
-        val file = resolve(queryParam(path, "name"))
-        if (file == null) {
+        val id = resolve(queryParam(path, "name"))
+        if (id == null) {
             writeResponse(out, 404, "text/plain", "not found")
             return
         }
-        val tag = "\"" + file.length().toString(16) + "-" +
-                file.lastModified().toString(16) + "\""
+        val photo = PhotoStore.entry(context, id)
+        if (photo == null) {
+            writeResponse(out, 404, "text/plain", "not found")
+            return
+        }
+        val tag = "\"" + photo.version.toString(16) + "\""
 
         // A photo keeps its name and its version, so the browser may cache it for long.
         if (headers["if-none-match"] == tag) {
@@ -631,7 +693,7 @@ internal class PhotoServer private constructor(context: Context) {
 
         thumbPermits.acquire()
         val bytes = try {
-            val bitmap = PhotoStore.decode(file.absolutePath, THUMB_SIZE, THUMB_SIZE)
+            val bitmap = PhotoStore.decode(context, id, THUMB_SIZE, THUMB_SIZE)
             if (bitmap == null) {
                 writeResponse(out, 500, "text/plain", "cannot read image")
                 return
@@ -659,61 +721,29 @@ internal class PhotoServer private constructor(context: Context) {
     }
 
     private fun json(): String {
-        val selected = PhotoStore.selected(context)
-        return PhotoStore.images(context).joinToString(prefix = "[", postfix = "]") { photo ->
-            val file = File(photo)
-            "{\"name\":\"${jsonEscape(file.name)}\"," +
-                "\"selected\":${photo in selected}," +
-                "\"del\":${photo.startsWith(UPLOAD_DIR + "/")}," +
-                "\"v\":${file.lastModified()}}"
+        val selected = PhotoStore.selected(context).toSet()
+        return PhotoStore.entries(context).joinToString(prefix = "[", postfix = "]") { photo ->
+            "{\"name\":\"${jsonEscape(photo.name)}\"," +
+                "\"selected\":${photo.id in selected}," +
+                "\"del\":${photo.deletable}," +
+                "\"v\":${photo.version}}"
         }
     }
 
-    private fun resolve(name: String?): File? =
+    private fun resolve(name: String?): String? =
         name
             ?.let { baseName(it) }
-            ?.let { base ->
-                PhotoStore.images(context)
-                    .map(::File)
-                    .firstOrNull { it.name == base && it.isFile }
-            }
+            ?.let { base -> PhotoStore.entries(context).firstOrNull { it.name == base }?.id }
 
-    /** Only files in the upload folder can be deleted from the page. */
+    /** Only files in the app-private upload folder can be deleted from the page. */
     private fun resolveUpload(name: String?): File? =
         name
             ?.let { baseName(it) }
             ?.takeIf { it.isNotEmpty() }
             ?.let { base ->
-                File(UPLOAD_DIR).listFiles()
+                PhotoStore.uploadDir(context).listFiles()
                     ?.firstOrNull { it.isFile && it.name == base }
             }
-
-    /** The upload name is checked, but the bytes must look like an image too. */
-    private fun looksLikeImage(file: File): Boolean {
-        val head = ByteArray(12)
-        val read = runCatching {
-            var total = 0
-            file.inputStream().use { input ->
-                while (total < head.size) {
-                    val count = input.read(head, total, head.size - total)
-                    if (count < 0) break
-                    total += count
-                }
-            }
-            total
-        }.getOrDefault(-1)
-        if (read < 4) return false
-        val jpeg = head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() &&
-            head[2] == 0xFF.toByte()
-        val png = head[0] == 0x89.toByte() && head[1] == 0x50.toByte() &&
-            head[2] == 0x4E.toByte() && head[3] == 0x47.toByte()
-        val bmp = head[0] == 0x42.toByte() && head[1] == 0x4D.toByte()
-        val webp = read >= 12 && head[0] == 0x52.toByte() && head[1] == 0x49.toByte() &&
-            head[2] == 0x46.toByte() && head[3] == 0x46.toByte() &&
-            head[8] == 0x57.toByte() && head[9] == 0x45.toByte() &&
-            head[10] == 0x42.toByte() && head[11] == 0x50.toByte()
-        return jpeg || png || bmp || webp
-    }
 
     private fun page(photoCount: Int): String {
         val url = localUrl(context) ?: "the TV address"
@@ -740,7 +770,7 @@ internal class PhotoServer private constructor(context: Context) {
         const val DEFAULT_PORT = 8488
 
         private const val MAX_UPLOAD = 30L * 1024 * 1024
-        private const val UPLOAD_DIR = "/sdcard/Pictures/Slideshow"
+        private const val UPLOAD_MAX_EDGE = 4096
 
         /** Keep the page usable on a 1 GB TV, and stop a single client from filling it. */
         private const val MAX_UPLOAD_FILES = 500
@@ -751,6 +781,7 @@ internal class PhotoServer private constructor(context: Context) {
         private const val MAX_LINE = 8 * 1024
         private const val MAX_HEADERS = 100
         private const val MAX_CONNECTIONS = 16
+        private const val BACKLOG = 50
         private const val REQUEST_TIMEOUT_MS = 30_000
 
         /** The unlock form is tiny. A slow wrong guess costs a short pause. */
@@ -785,8 +816,9 @@ internal class PhotoServer private constructor(context: Context) {
         fun start(context: Context) {
             val server = get(context)
             if (server.running) return
+            val socket = server.openSocket() ?: return
             server.running = true
-            Thread({ server.accept(server.openSocket()) }, "photo-http").apply {
+            Thread({ server.accept(socket) }, "photo-http").apply {
                 isDaemon = true
                 start()
             }
@@ -830,10 +862,17 @@ internal class PhotoServer private constructor(context: Context) {
         private fun baseName(raw: String): String =
             raw.substring(maxOf(raw.lastIndexOf('/'), raw.lastIndexOf('\\')) + 1)
 
-        private fun safeName(raw: String): String? =
-            baseName(raw)
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                .takeIf { PhotoStore.isImage(it) }
+        private fun safeName(raw: String): String? {
+            val name = baseName(raw).replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val lower = name.lowercase(Locale.US)
+            return when {
+                lower.endsWith(".png") || lower.endsWith(".jpg") ||
+                    lower.endsWith(".jpeg") -> name
+                lower.endsWith(".webp") || lower.endsWith(".bmp") ->
+                    name.substringBeforeLast('.') + ".jpg"
+                else -> null
+            }
+        }
 
         private fun queryParam(path: String, key: String): String? =
             path.substringAfter('?', "")

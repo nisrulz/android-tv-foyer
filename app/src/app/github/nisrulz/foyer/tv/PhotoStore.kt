@@ -16,11 +16,20 @@
 
 package app.github.nisrulz.foyer.tv
 
+import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
 import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Finds photos on the device and stores the user selection.
@@ -35,6 +44,8 @@ internal object PhotoStore {
     private const val KEY_PORT = "port"
     private const val KEY_TOKEN = "token"
     private const val KEY_DEBUG = "debug"
+    private const val KEY_FOLDERS = "folders"
+    private const val KEY_MIGRATED = "uploads_migrated"
 
     /** Prefix for one launch counter per app, for example "u:com.netflix.ninja/.MainActivity". */
     private const val USAGE_PREFIX = "u:"
@@ -49,8 +60,14 @@ internal object PhotoStore {
     /** Four words from the list below, joined by hyphens. About 36 bits of entropy. */
     private const val TOKEN_WORDS_COUNT = 4
 
-    private val FOLDERS = arrayOf("/sdcard/Pictures", "/sdcard/DCIM", "/sdcard/Download")
     private val EXTENSIONS = arrayOf(".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+    /** Folders shown by default. The phone page can change this set. */
+    private val DEFAULT_FOLDERS = setOf("Pictures", "Camera", "Slideshow")
+
+    private const val AUDIT_FILE = "audit.log"
+    private const val AUDIT_MAX_BYTES = 64 * 1024
+    private const val AUDIT_KEEP_LINES = 200
 
     /** Short, lowercase words that are easy to read and type on a phone or laptop. */
     private val TOKEN_WORDS = arrayOf(
@@ -121,9 +138,20 @@ internal object PhotoStore {
         "yacht", "yak", "yard", "yarn", "yellow", "zebra", "zinnia"
     )
 
+    /** One photo on the TV: a MediaStore content URI or an app-private file path. */
+    data class Photo(
+        val id: String,
+        val name: String,
+        val version: Long,
+        val deletable: Boolean
+    )
+
+    /** One folder that the phone page can turn on or off. */
+    data class Folder(val name: String, val on: Boolean)
+
     /** The card reads the folders for every thumbnail, so one scan serves them all. */
     @Volatile
-    private var scanCache: List<String> = emptyList()
+    private var scanCache: List<Photo> = emptyList()
 
     @Volatile
     private var scanAt = 0L
@@ -131,52 +159,135 @@ internal object PhotoStore {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** Uploads live in app-private external storage, so no storage permission is needed. */
+    fun uploadDir(context: Context): File =
+        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+            ?: File(context.filesDir, "Pictures")
+
+    /** Move the old public uploads into the new private folder once. */
+    fun migrateUploads(context: Context) {
+        val prefs = prefs(context)
+        if (prefs.getBoolean(KEY_MIGRATED, false)) return
+        try {
+            val target = uploadDir(context)
+            if (target.exists() || target.mkdirs()) {
+                File("/sdcard/Pictures/Slideshow").listFiles()
+                    ?.filter { it.isFile && isImage(it.name) }
+                    ?.forEach { file ->
+                        val copy = File(target, file.name)
+                        if (!copy.exists()) file.copyTo(copy, overwrite = false)
+                    }
+            }
+        } catch (ignored: Exception) {
+        }
+        prefs.edit().putBoolean(KEY_MIGRATED, true).apply()
+        invalidate()
+    }
+
     @Synchronized
-    fun images(context: Context): List<String> {
+    fun entries(context: Context): List<Photo> {
         val now = System.currentTimeMillis()
         val age = now - scanAt
         if (age >= 0 && age < SCAN_TTL_MS) return scanCache
-        val found = mutableListOf<String>()
-        for (folder in FOLDERS) {
-            collect(File(folder), found, 0)
-        }
-        found.sort()
+        val found = ArrayList<Photo>(MAX_PHOTOS)
+        val seen = HashSet<String>(MAX_PHOTOS)
+        uploadDir(context).listFiles()
+            ?.filter { it.isFile && isImage(it.name) }
+            ?.sortedBy { it.name }
+            ?.forEach { file ->
+                if (found.size < MAX_PHOTOS && seen.add(file.name)) {
+                    found.add(Photo(file.absolutePath, file.name, file.lastModified(), true))
+                }
+            }
+        found.addAll(
+            mediaStorePhotos(context, MAX_PHOTOS - found.size)
+                .filter { seen.add(it.name) }
+        )
         scanCache = found
         scanAt = now
         return found
     }
+
+    fun images(context: Context): List<String> = entries(context).map { it.id }
+
+    fun entry(context: Context, id: String): Photo? =
+        entries(context).firstOrNull { it.id == id }
 
     /** The file list changed. The next read scans again. */
     fun invalidate() {
         scanAt = 0L
     }
 
-    private fun collect(dir: File, out: MutableList<String>, depth: Int) {
-        if (depth > 4 || out.size >= MAX_PHOTOS) return
-        val files = dir.listFiles() ?: return
-        for (file in files) {
-            if (out.size >= MAX_PHOTOS) return
-            if (file.isDirectory) {
-                if (!file.name.startsWith(".")) {
-                    collect(file, out, depth + 1)
-                }
-            } else if (isImage(file.name)) {
-                out.add(file.absolutePath)
-            }
+    private fun mediaStorePhotos(context: Context, limit: Int): List<Photo> {
+        if (limit <= 0) return emptyList()
+        val buckets = selectedFolders(context)
+        if (buckets.isEmpty()) return emptyList()
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME
+        )
+        val selection = buckets.joinToString(" OR ") {
+            "${MediaStore.Images.Media.BUCKET_DISPLAY_NAME}=?"
         }
+        val sort = "${MediaStore.Images.Media.DISPLAY_NAME} ASC"
+        val found = ArrayList<Photo>(limit)
+        try {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                buckets.toTypedArray(),
+                sort
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+                while (cursor.moveToNext() && found.size < limit) {
+                    val id = cursor.getLong(idColumn)
+                    val name = cursor.getString(nameColumn) ?: "photo"
+                    found.add(
+                        Photo(
+                            ContentUris.withAppendedId(
+                                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id
+                            ).toString(),
+                            name,
+                            cursor.getLong(dateColumn),
+                            false
+                        )
+                    )
+                }
+            }
+        } catch (ignored: Exception) {
+        }
+        return found
     }
 
     fun isImage(name: String): Boolean {
-        val lower = name.lowercase()
+        val lower = name.lowercase(Locale.US)
         return EXTENSIONS.any { lower.endsWith(it) }
     }
 
     /** Returns the photos for the slideshow. An unset selection means "all photos". */
-    fun selected(context: Context): List<String> =
-        prefs(context).getStringSet(KEY_PHOTOS, null)
-            ?.filter { File(it).isFile }
-            ?.sorted()
-            ?: images(context)
+    fun selected(context: Context): List<String> {
+        val stored = prefs(context).getStringSet(KEY_PHOTOS, null) ?: return images(context)
+        val entries = entries(context)
+        val byId = entries.associateBy { it.id }
+        val chosen = stored.mapNotNull { byId[it] }
+        if (chosen.isNotEmpty()) {
+            return chosen.sortedBy { it.name }.map { it.id }
+        }
+        // Migrate selections saved before MediaStore used content URIs.
+        val migrated = stored
+            .mapNotNull { old -> entries.firstOrNull { it.name == File(old).name } }
+            .distinctBy { it.id }
+        if (migrated.isNotEmpty()) {
+            save(context, migrated.map { it.id })
+            return migrated.sortedBy { it.name }.map { it.id }
+        }
+        return images(context)
+    }
 
     fun save(context: Context, paths: List<String>) {
         prefs(context).edit()
@@ -190,6 +301,55 @@ internal object PhotoStore {
         prefs(context).edit()
             .putStringSet(KEY_PHOTOS, stored + path)
             .apply()
+    }
+
+    fun forget(context: Context, path: String) {
+        val stored = prefs(context).getStringSet(KEY_PHOTOS, null) ?: return
+        prefs(context).edit()
+            .putStringSet(KEY_PHOTOS, stored - path)
+            .apply()
+    }
+
+    /** Folder names the TV may scan. An empty set means no MediaStore folders. */
+    fun selectedFolders(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_FOLDERS, null) ?: DEFAULT_FOLDERS
+
+    fun setFolder(context: Context, name: String, on: Boolean) {
+        val updated = selectedFolders(context).toMutableSet()
+        if (on) updated.add(name) else updated.remove(name)
+        prefs(context).edit().putStringSet(KEY_FOLDERS, updated).apply()
+        invalidate()
+    }
+
+    fun folderStates(context: Context): List<Folder> {
+        val selected = selectedFolders(context)
+        val names = availableFolders(context).toMutableSet()
+        names.addAll(selected)
+        return names.sorted().map { Folder(it, it in selected) }
+    }
+
+    private fun availableFolders(context: Context): Set<String> {
+        val found = HashSet<String>()
+        try {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val column = cursor.getColumnIndexOrThrow(
+                    MediaStore.Images.Media.BUCKET_DISPLAY_NAME
+                )
+                while (cursor.moveToNext()) {
+                    cursor.getString(column)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { found.add(it) }
+                }
+            }
+        } catch (ignored: Exception) {
+        }
+        return found
     }
 
     fun idleMs(context: Context): Long =
@@ -270,19 +430,17 @@ internal object PhotoStore {
         save(context, updated)
     }
 
-    fun forget(context: Context, path: String) {
-        val stored = prefs(context).getStringSet(KEY_PHOTOS, null) ?: return
-        prefs(context).edit()
-            .putStringSet(KEY_PHOTOS, stored - path)
-            .apply()
-    }
-
     /** Decode at the size the view needs. Never blow up memory on a huge source. */
-    fun decode(path: String, requestedWidth: Int, requestedHeight: Int): Bitmap? {
+    fun decode(context: Context, path: String, requestedWidth: Int, requestedHeight: Int,
+               config: Bitmap.Config = Bitmap.Config.RGB_565): Bitmap? {
         if (requestedWidth <= 0 || requestedHeight <= 0) return null
-        val bounds = BitmapFactory.Options()
-        bounds.inJustDecodeBounds = true
-        BitmapFactory.decodeFile(path, bounds)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val boundsStream = open(context, path) ?: return null
+        try {
+            boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
+        } catch (ignored: Exception) {
+            return null
+        }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sample = 1
@@ -298,15 +456,40 @@ internal object PhotoStore {
             sample *= 2
         }
 
-        val options = BitmapFactory.Options()
-        options.inSampleSize = sample
-        options.inPreferredConfig = Bitmap.Config.RGB_565
-        return try {
-            BitmapFactory.decodeFile(path, options)
-        } catch (error: OutOfMemoryError) {
-            null
-        } catch (error: Exception) {
-            null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = config
+        }
+        return runCatching {
+            open(context, path)?.use { BitmapFactory.decodeStream(it, null, options) }
+        }.getOrNull()
+    }
+
+    private fun open(context: Context, path: String): InputStream? = runCatching {
+        if (path.startsWith("content://")) {
+            context.contentResolver.openInputStream(Uri.parse(path))
+        } else {
+            FileInputStream(path)
+        }
+    }.getOrNull()
+
+    /** Appends one security event to the small, app-private audit log. */
+    @Synchronized
+    fun audit(context: Context, event: String) {
+        val file = File(context.filesDir, AUDIT_FILE)
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        try {
+            file.appendText("$stamp $event\n", Charsets.UTF_8)
+            if (file.length() > AUDIT_MAX_BYTES) {
+                val kept = file.readLines(Charsets.UTF_8).takeLast(AUDIT_KEEP_LINES)
+                file.writeText(kept.joinToString("\n", postfix = "\n"), Charsets.UTF_8)
+            }
+        } catch (ignored: Exception) {
         }
     }
+
+    @Synchronized
+    fun auditLog(context: Context): String =
+        runCatching { File(context.filesDir, AUDIT_FILE).readText(Charsets.UTF_8) }
+            .getOrDefault("")
 }
