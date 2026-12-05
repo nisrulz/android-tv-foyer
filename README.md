@@ -16,6 +16,18 @@ No account. No cloud. No analytics. Nothing leaves your network.
 - **Tiny.** About 70 KB. Kotlin. No Gradle, no AndroidX, no background services.
 - **One APK for every supported TV.** No native code, so ARM and x86 both run the same file.
 
+## Screenshots
+
+| Home screen | Transfer screen |
+| --- | --- |
+| ![The TV home screen with the clock and app strip](img/home.webp) | ![The QR screen that opens the phone page](img/transfer.webp) |
+
+| Phone or laptop page | Slideshow timer |
+| --- | --- |
+| ![The web page for choosing photos](img/phone.webp) | ![The idle timer settings](img/settings.webp) |
+
+The screenshots use a demo address (`192.168.1.50`). Your TV shows its own.
+
 ## What you need
 
 - An Android TV with developer options: Android 7 or newer. Tested on Android 9.

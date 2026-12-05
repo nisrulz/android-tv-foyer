@@ -224,6 +224,7 @@ Each one was a round of feedback. Change them only with a screenshot to prove th
 | `app/build.sh` | `aapt2 compile` + `link` (res) -> `kotlinc` -> R8 -> `zipalign` -> `apksigner` |
 | `app/foyer.apk` | Prebuilt, debug-signed, matches `src/` |
 | `tools/QrTest.kt`, `QrDump.kt`, `decode.swift` | QR render, matrix dump, macOS Vision decode |
+| `tools/clean_screenshots.py` | Crops the desktop chrome from README shots and swaps in the demo LAN address |
 | `scripts/doctor.sh` | Environment and device report with exit code |
 | `scripts/find-tv.sh` | Scan the LAN for adb (5555) and the Foyer server (8488) |
 | `scripts/inventory.sh` | Sort packages into keep, home, bloat, core, unknown |
