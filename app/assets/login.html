@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>__TITLE__</title>
+<meta name="theme-color" content="#0a0b0d">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main style="flex:1;display:flex;align-items:center;justify-content:center">
+  <section class="panel" style="width:100%;max-width:420px">
+    <h2>Unlock __TV__</h2>
+    <p class="muted" style="margin-top:10px">Type the four words shown on the TV, for example <b>amber-otter-cedar-moon</b>.</p>
+    <form method="get" action="/unlock" style="margin-top:16px">
+      <input class="inp" type="text" name="pass" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" autofocus placeholder="word-word-word-word" style="width:100%">
+      <button class="done" type="submit">Open photos</button>
+    </form>
+    <p class="muted" style="color:var(--bad)">__ERROR__</p>
+  </section>
+</main>
+</body>
+</html>

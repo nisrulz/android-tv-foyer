@@ -20,6 +20,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.File
+import java.security.SecureRandom
 
 /**
  * Finds photos on the device and stores the user selection.
@@ -32,6 +33,8 @@ internal object PhotoStore {
     private const val KEY_IDLE_MS = "idle_ms"
     private const val KEY_PHOTOS = "photos"
     private const val KEY_PORT = "port"
+    private const val KEY_TOKEN = "token"
+    private const val KEY_DEBUG = "debug"
 
     /** Prefix for one launch counter per app, for example "u:com.netflix.ninja/.MainActivity". */
     private const val USAGE_PREFIX = "u:"
@@ -43,8 +46,80 @@ internal object PhotoStore {
     /** Hard cap on a decoded bitmap, about 24 MB at RGB_565. */
     private const val MAX_DECODE_PIXELS = 12_000_000L
 
+    /** Four words from the list below, joined by hyphens. About 36 bits of entropy. */
+    private const val TOKEN_WORDS_COUNT = 4
+
     private val FOLDERS = arrayOf("/sdcard/Pictures", "/sdcard/DCIM", "/sdcard/Download")
     private val EXTENSIONS = arrayOf(".jpg", ".jpeg", ".png", ".webp", ".bmp")
+
+    /** Short, lowercase words that are easy to read and type on a phone or laptop. */
+    private val TOKEN_WORDS = arrayOf(
+        "amber", "anchor", "apple", "arrow", "aspen", "autumn", "badge", "bagel",
+        "baker", "ball", "bamboo", "banana", "barn", "basil", "basket", "bat",
+        "beach", "beacon", "bean", "bear", "beaver", "bell", "belt", "bench",
+        "berry", "bike", "bird", "biscuit", "black", "blade", "blanket", "bloom",
+        "blue", "board", "boat", "bolt", "bone", "book", "boot", "bottle",
+        "bow", "box", "branch", "brave", "bread", "breeze", "brick", "bridge",
+        "bright", "brook", "brush", "bubble", "bucket", "buffalo", "bug", "bunny",
+        "bus", "butter", "button", "cabin", "cactus", "cake", "camel", "candle",
+        "candy", "canoe", "canvas", "cap", "car", "card", "carpet", "carrot",
+        "cart", "castle", "cat", "cave", "cedar", "chain", "chair", "chalk",
+        "cherry", "chess", "chicken", "chili", "chime", "chip", "city", "clam",
+        "clay", "cliff", "clock", "cloud", "clover", "coal", "coast", "cobra",
+        "cocoa", "coconut", "coffee", "coin", "cold", "comet", "cook", "cookie",
+        "cool", "copper", "coral", "corn", "cotton", "couch", "cougar", "crane",
+        "crate", "crayon", "cream", "creek", "cricket", "crown", "cube", "cup",
+        "curly", "daisy", "dance", "dawn", "deer", "delta", "denim", "desert",
+        "desk", "dew", "diamond", "dice", "dime", "dish", "dock", "dog",
+        "dolphin", "dome", "donkey", "door", "dove", "dragon", "dream", "dress",
+        "drum", "duck", "dune", "dust", "eagle", "earth", "east", "echo",
+        "egg", "elbow", "elk", "elm", "ember", "emerald", "engine", "fable",
+        "fairy", "falcon", "fan", "farm", "feather", "fence", "fern", "ferry",
+        "field", "fig", "finch", "fire", "fish", "flag", "flame", "flash",
+        "flute", "foam", "fog", "forest", "fork", "fox", "frame", "frog",
+        "frost", "fruit", "garden", "gate", "gecko", "gem", "giant", "gift",
+        "ginger", "giraffe", "glass", "glove", "gold", "goose", "grape", "grass",
+        "gravel", "green", "guitar", "gull", "hammer", "harbor", "hat", "hawk",
+        "hazel", "heart", "hedge", "herb", "hill", "hive", "honey", "hoof",
+        "horse", "house", "ice", "ink", "iron", "island", "ivy", "jacket",
+        "jade", "jaguar", "jar", "jaw", "jelly", "jewel", "jolly", "juice",
+        "jungle", "kayak", "kettle", "key", "kite", "kiwi", "koala", "lake",
+        "lamb", "lamp", "lane", "lantern", "leaf", "lemon", "lens", "lily",
+        "lime", "lion", "lizard", "llama", "lobster", "lotus", "lucky", "lunar",
+        "lunch", "magnet", "mango", "maple", "marble", "march", "marsh", "mask",
+        "meadow", "melon", "metal", "meteor", "milk", "mill", "mint", "mirror",
+        "mitten", "moon", "moose", "moss", "motel", "mountain", "mouse", "mud",
+        "muffin", "mug", "mulberry", "music", "nest", "net", "nickel", "night",
+        "north", "nut", "oak", "oasis", "ocean", "olive", "onion", "opal",
+        "orange", "orbit", "orchid", "otter", "owl", "oyster", "paddle", "page",
+        "palm", "panda", "pansy", "paper", "parcel", "park", "parrot", "pasta",
+        "path", "peach", "peacock", "pear", "pebble", "pelican", "pen", "pencil",
+        "pepper", "petal", "piano", "pickle", "pie", "pig", "pigeon", "pine",
+        "pink", "pipe", "pizza", "plane", "planet", "plant", "plate", "plum",
+        "pocket", "poem", "point", "polar", "pond", "pony", "poplar", "poppy",
+        "pot", "potato", "powder", "prairie", "prism", "pumpkin", "puppy", "puzzle",
+        "quail", "quartz", "queen", "quill", "quilt", "rabbit", "raccoon", "radar",
+        "raft", "rail", "rain", "rainbow", "rake", "ram", "ranch", "raven",
+        "ray", "red", "reed", "reef", "ribbon", "rice", "ridge", "ring",
+        "river", "road", "robin", "rock", "rocket", "rod", "roof", "room",
+        "root", "rope", "rose", "ruby", "rug", "ruler", "run", "rustic",
+        "sail", "salad", "salmon", "salt", "sand", "sapphire", "satin", "sauce",
+        "scale", "scarf", "school", "sea", "seal", "seed", "shade", "shadow",
+        "shell", "ship", "shoe", "shore", "shrub", "silk", "silver", "sky",
+        "sled", "sloth", "smile", "smoke", "snail", "snake", "snow", "soap",
+        "sock", "sofa", "soil", "song", "soup", "south", "sparrow", "spice",
+        "spider", "spoon", "spring", "spruce", "square", "squirrel", "star", "steam",
+        "steel", "stone", "stool", "storm", "straw", "stream", "street", "sugar",
+        "summer", "sun", "swan", "sweet", "swift", "table", "tail", "tale",
+        "tank", "tea", "teal", "tent", "thunder", "tiger", "tile", "timber",
+        "time", "tin", "toad", "toast", "tomato", "tool", "tooth", "top",
+        "torch", "tower", "toy", "train", "tree", "tribe", "trout", "truck",
+        "trumpet", "tulip", "tunnel", "turtle", "twig", "umbrella", "valley", "vanilla",
+        "vase", "velvet", "vine", "violet", "violin", "wagon", "walnut", "wave",
+        "wax", "west", "whale", "wheat", "wheel", "white", "willow", "wind",
+        "window", "wing", "winter", "wolf", "wood", "wool", "world", "worm",
+        "yacht", "yak", "yard", "yarn", "yellow", "zebra", "zinnia"
+    )
 
     /** The card reads the folders for every thumbnail, so one scan serves them all. */
     @Volatile
@@ -91,31 +166,29 @@ internal object PhotoStore {
         }
     }
 
-    private fun isImage(name: String): Boolean {
+    fun isImage(name: String): Boolean {
         val lower = name.lowercase()
         return EXTENSIONS.any { lower.endsWith(it) }
     }
 
     /** Returns the photos for the slideshow. An unset selection means "all photos". */
-    fun selected(context: Context): List<String> {
-        val stored = prefs(context).getStringSet(KEY_PHOTOS, null)
-            ?: return images(context)
-        return stored.filter { File(it).isFile }.sorted()
-    }
+    fun selected(context: Context): List<String> =
+        prefs(context).getStringSet(KEY_PHOTOS, null)
+            ?.filter { File(it).isFile }
+            ?.sorted()
+            ?: images(context)
 
     fun save(context: Context, paths: List<String>) {
         prefs(context).edit()
-            .putStringSet(KEY_PHOTOS, HashSet(paths))
+            .putStringSet(KEY_PHOTOS, paths.toSet())
             .apply()
     }
 
     /** Adds one uploaded photo to an existing selection. Auto mode needs no change. */
     fun addToSelection(context: Context, path: String) {
         val stored = prefs(context).getStringSet(KEY_PHOTOS, null) ?: return
-        val updated = HashSet(stored)
-        updated.add(path)
         prefs(context).edit()
-            .putStringSet(KEY_PHOTOS, updated)
+            .putStringSet(KEY_PHOTOS, stored + path)
             .apply()
     }
 
@@ -128,6 +201,14 @@ internal object PhotoStore {
             .apply()
     }
 
+    /** Debug logs are off until the page settings say otherwise. */
+    fun debugLogs(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DEBUG, false)
+
+    fun setDebugLogs(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DEBUG, on).apply()
+    }
+
     /** Port this TV serves on. It is written once and kept, so the URL never moves. */
     fun port(context: Context): Int = prefs(context).getInt(KEY_PORT, 0)
 
@@ -137,8 +218,9 @@ internal object PhotoStore {
 
     fun bumpUsage(context: Context, key: String) {
         val prefs = prefs(context)
+        val storedKey = USAGE_PREFIX + key
         prefs.edit()
-            .putInt(USAGE_PREFIX + key, prefs.getInt(USAGE_PREFIX + key, 0) + 1)
+            .putInt(storedKey, prefs.getInt(storedKey, 0) + 1)
             .apply()
     }
 
@@ -146,22 +228,52 @@ internal object PhotoStore {
         prefs(context).edit().putInt(KEY_PORT, port).apply()
     }
 
-    fun setSelected(context: Context, path: String, selected: Boolean) {
-        val current = selected(context).toMutableList()
-        if (selected) {
-            if (!current.contains(path)) current.add(path)
-        } else {
-            current.remove(path)
+    /**
+     * Passphrase that the phone gets from the QR code or types on the unlock page.
+     * It is created once and kept, so the link on the TV stays valid after a
+     * reboot. An old hex token is replaced on the first call.
+     */
+    @Synchronized
+    fun token(context: Context): String {
+        val prefs = prefs(context)
+        return prefs.getString(KEY_TOKEN, null)
+            ?.takeIf { it.contains('-') }
+            ?: newPassphrase().also { prefs.edit().putString(KEY_TOKEN, it).apply() }
+    }
+
+    /**
+     * Replaces the passphrase. The old QR link and every old cookie stop working
+     * at once, so the TV must show the new words before the phone can return.
+     */
+    @Synchronized
+    fun regenerateToken(context: Context): String =
+        newPassphrase().also {
+            prefs(context).edit().putString(KEY_TOKEN, it).apply()
         }
-        save(context, current)
+
+    /** Four different words, joined by hyphens. */
+    private fun newPassphrase(): String {
+        val random = SecureRandom()
+        return generateSequence { TOKEN_WORDS[random.nextInt(TOKEN_WORDS.size)] }
+            .distinct()
+            .take(TOKEN_WORDS_COUNT)
+            .joinToString("-")
+    }
+
+    fun setSelected(context: Context, path: String, selected: Boolean) {
+        val current = selected(context)
+        val updated = when {
+            !selected -> current - path
+            path in current -> current
+            else -> current + path
+        }
+        save(context, updated)
     }
 
     fun forget(context: Context, path: String) {
         val stored = prefs(context).getStringSet(KEY_PHOTOS, null) ?: return
-        val updated = HashSet(stored)
-        updated.remove(path)
         prefs(context).edit()
-            .putStringSet(KEY_PHOTOS, updated)
+            .putStringSet(KEY_PHOTOS, stored - path)
             .apply()
     }
 

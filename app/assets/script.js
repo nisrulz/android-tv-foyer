@@ -5,14 +5,24 @@ tv=document.getElementById('tv'),tvEmpty=document.getElementById('tvEmpty'),all=
 count=document.getElementById('count'),drop=document.getElementById('drop'),
 chips=document.getElementById('chips'),custom=document.getElementById('custom'),
 saveCustom=document.getElementById('saveCustom'),timerStatus=document.getElementById('timerStatus'),
-sheet=document.getElementById('sheet');
+sheet=document.getElementById('sheet'),debugBtn=document.getElementById('debugBtn'),
+debugState=document.getElementById('debugState');
 
 var selected=[];
 var tvPhotos=[];
 var tiles={};
 var idleMs=60000;
+var debugOn=false;
 
-function post(url){return fetch(url,{method:'POST'});}
+/* The QR link carries the token. Send it with every call, even if the cookie is blocked. */
+var TOKEN='';
+try{TOKEN=new URLSearchParams(location.search).get('k')||'';}catch(e){}
+function api(url){
+  if(!TOKEN)return url;
+  return url+(url.indexOf('?')<0?'?':'&')+'k='+encodeURIComponent(TOKEN);
+}
+
+function post(url){return fetch(api(url),{method:'POST'});}
 
 /* ---------- theme ---------- */
 var THEME_KEY='tvTheme';
@@ -87,11 +97,29 @@ function paintTimer(){
 }
 
 function loadTimer(){
-  fetch('/settings.json').then(function(r){return r.json();}).then(function(s){
+  fetch(api('/settings.json')).then(function(r){return r.json();}).then(function(s){
     idleMs=Number(s.idle_ms)||0;
+    debugOn=!!s.debug;
+    paintDebug();
     paintTimer();
   }).catch(function(){timerStatus.textContent='Cannot read the timer.';});
 }
+
+function paintDebug(){
+  debugBtn.textContent=debugOn?'On':'Off';
+  debugBtn.className='mini'+(debugOn?' on':'');
+  debugBtn.setAttribute('aria-pressed',debugOn?'true':'false');
+  debugState.textContent=debugOn?'On':'Off';
+}
+
+debugBtn.onclick=function(){
+  var next=!debugOn;
+  debugOn=next;
+  paintDebug();
+  post('/debug?on='+(next?'1':'0')).then(function(r){
+    if(!r.ok){debugOn=!next;paintDebug();}
+  }).catch(function(){debugOn=!next;paintDebug();});
+};
 
 [].forEach.call(chips.children,function(chip){
   chip.onclick=function(){setTimer(Number(chip.dataset.ms));};
@@ -129,7 +157,7 @@ function renderTv(){
     var d=document.createElement('div');
     d.className='ph'+(p.selected?' on':'');
     var img=document.createElement('img');
-    var src='/thumb?name='+encodeURIComponent(p.name)+(p.v?'&v='+p.v:'');
+    var src=api('/thumb?name='+encodeURIComponent(p.name)+(p.v?'&v='+p.v:''));
     img.src=src;
     img.loading='lazy';
     img.alt=p.name;
@@ -149,12 +177,14 @@ function renderTv(){
     var chk=document.createElement('div');
     chk.className='chk';chk.textContent='✓';
     d.appendChild(chk);
-    var del=document.createElement('button');
-    del.className='del';
-    del.setAttribute('aria-label','Delete photo');
-    del.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/></svg>';
-    del.onclick=function(e){e.stopPropagation();removePhoto(p.name,d);};
-    d.appendChild(del);
+    if(p.del){
+      var del=document.createElement('button');
+      del.className='del';
+      del.setAttribute('aria-label','Delete photo');
+      del.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 11v6M14 11v6"/></svg>';
+      del.onclick=function(e){e.stopPropagation();removePhoto(p.name,d);};
+      d.appendChild(del);
+    }
     d.onclick=function(){togglePhoto(p);};
     tiles[p.name]=d;
     tv.appendChild(d);
@@ -187,14 +217,20 @@ function togglePhoto(p){
 function removePhoto(name,tile){
   if(!confirm('Delete this photo from the TV?'))return;
   tile.style.opacity='0.3';
-  post('/delete?name='+encodeURIComponent(name)).then(function(){
+  post('/delete?name='+encodeURIComponent(name)).then(function(r){
+    if(!r.ok){
+      tile.style.opacity='';
+      status.className='bad';
+      status.textContent='Only photos added from this page can be deleted.';
+      return;
+    }
     tvPhotos=tvPhotos.filter(function(x){return x.name!==name;});
     renderTv();
-  });
+  }).catch(function(){tile.style.opacity='';});
 }
 
 function loadTv(){
-  fetch('/photos.json').then(function(r){return r.json();}).then(function(list){
+  fetch(api('/photos.json')).then(function(r){return r.json();}).then(function(list){
     tvPhotos=list;renderTv();
   }).catch(function(){tvEmpty.textContent='Cannot load photos.';});
 }
@@ -249,7 +285,7 @@ send.onclick=function(){
     if(handled>=total){finish();return;}
     var f=selected[handled];handled++;
     var xhr=new XMLHttpRequest();
-    xhr.open('POST','/upload?name='+encodeURIComponent(f.name));
+    xhr.open('POST',api('/upload?name='+encodeURIComponent(f.name)));
     xhr.setRequestHeader('Content-Type',f.type||'application/octet-stream');
     xhr.upload.onprogress=function(e){
       if(e.lengthComputable){

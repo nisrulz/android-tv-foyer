@@ -20,6 +20,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -31,6 +32,8 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -55,33 +58,53 @@ internal class PhotoServer private constructor(context: Context) {
     /** Caps peak memory: each decode holds a full bitmap until its JPEG is ready. */
     private val thumbPermits = Semaphore(THUMB_PARALLEL)
 
+    /** Caps the sockets that can wait at one time. Extra clients are closed at once. */
+    private val connections = Semaphore(MAX_CONNECTIONS)
+
+    /** One upload at a time, so the folder quota cannot be raced. */
+    private val uploadPermit = Semaphore(1)
+
+    /** A line or header block above the limit is a bad request, not a slow read. */
+    private class LineTooLong : Exception()
+
     /**
      * Binds the saved port. If another app already holds it, the next free port is
      * taken and saved, so this TV keeps the same address from then on.
      */
     private fun openSocket(): ServerSocket? {
-        var preferred = PhotoStore.port(context)
-        if (preferred <= 0) preferred = DEFAULT_PORT
-        for (offset in 0 until 40) {
-            val candidate = preferred + offset
-            if (candidate > 65535) break
-            try {
-                val socket = ServerSocket(candidate)
-                port = candidate
-                PhotoStore.setPort(context, candidate)
-                return socket
-            } catch (ignored: IOException) {
-            }
+        val preferred = PhotoStore.port(context).takeIf { it > 0 } ?: DEFAULT_PORT
+        for (candidate in preferred until minOf(preferred + 40, 65536)) {
+            runCatching { ServerSocket(candidate) }
+                .onSuccess { socket ->
+                    port = candidate
+                    PhotoStore.setPort(context, candidate)
+                    return socket
+                }
         }
         return null
     }
 
     private fun accept(server: ServerSocket?) {
-        if (server == null) return
+        server ?: return
         try {
             while (running) {
                 val client = server.accept()
-                workers.execute { handle(client) }
+                if (!connections.tryAcquire()) {
+                    client.closeQuietly()
+                    continue
+                }
+                try {
+                    workers.execute {
+                        try {
+                            handle(client)
+                        } finally {
+                            connections.release()
+                        }
+                    }
+                } catch (rejected: Exception) {
+                    connections.release()
+                    client.closeQuietly()
+                }
             }
         } catch (ignored: IOException) {
         }
@@ -89,74 +112,224 @@ internal class PhotoServer private constructor(context: Context) {
 
     private fun handle(client: Socket) {
         try {
-            client.soTimeout = 30000
-            val input = client.getInputStream()
-            val out = client.getOutputStream()
-
-            val requestLine = readLine(input)
-            if (requestLine == null) {
-                client.close()
-                return
-            }
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) {
-                writeResponse(out, 400, "text/plain", "bad request")
-                client.close()
-                return
-            }
-            val method = parts[0]
-            val path = parts[1]
-
-            val headers = HashMap<String, String>()
-            var line = readLine(input)
-            while (!line.isNullOrEmpty()) {
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    headers[line.substring(0, colon).trim().lowercase(Locale.US)] =
-                        line.substring(colon + 1).trim()
+            client.use { socket ->
+                socket.soTimeout = REQUEST_TIMEOUT_MS
+                val input = socket.getInputStream()
+                val out = socket.getOutputStream()
+                try {
+                    serve(input, out)
+                } catch (tooLong: LineTooLong) {
+                    try {
+                        writeResponse(out, 431, "text/plain", "request too large")
+                    } catch (ignored: Exception) {
+                    }
                 }
-                line = readLine(input)
             }
-
-            when {
-                method == "POST" && path.startsWith("/upload") -> handleUpload(input, out, path, headers)
-                method == "POST" && path.startsWith("/select") -> handleSelect(out, path)
-                method == "POST" && path.startsWith("/delete") -> handleDelete(out, path)
-                method == "GET" && path.startsWith("/photos.json") ->
-                    writeResponse(out, 200, "application/json", json())
-                method == "GET" && path.startsWith("/manifest.webmanifest") ->
-                    writeText(out, "manifest.webmanifest", "application/manifest+json",
-                        pageTitle(context), tvName(context))
-                method == "GET" && path.startsWith("/style.css") ->
-                    writeAsset(out, "style.css", "text/css; charset=utf-8", 0)
-                method == "GET" && path.startsWith("/script.js") ->
-                    writeAsset(out, "script.js", "application/javascript; charset=utf-8", 0)
-                method == "GET" && path.startsWith("/icon-192.png") ->
-                    writeAsset(out, "icon-192.png", "image/png", 86400)
-                method == "GET" && path.startsWith("/icon-512.png") ->
-                    writeAsset(out, "icon-512.png", "image/png", 86400)
-                method == "GET" && path.startsWith("/apple-touch-icon.png") ->
-                    writeAsset(out, "apple-touch-icon.png", "image/png", 86400)
-                method == "GET" && path.startsWith("/thumb") -> handleThumb(out, path, headers)
-                method == "GET" && path == "/count" ->
-                    writeResponse(out, 200, "text/plain", PhotoStore.images(context).size.toString())
-                method == "GET" && path.startsWith("/settings.json") ->
-                    writeResponse(out, 200, "application/json",
-                        "{\"idle_ms\":" + PhotoStore.idleMs(context) + "}")
-                method == "POST" && path.startsWith("/idle") -> handleIdle(out, path)
-                method == "GET" && (path == "/" || path.startsWith("/?")) ->
-                    writeResponse(out, 200, "text/html; charset=utf-8",
-                        page(PhotoStore.images(context).size))
-                else -> writeResponse(out, 404, "text/plain", "not found")
-            }
-            client.close()
-        } catch (ignored: Exception) {
-            try {
-                client.close()
-            } catch (ignoredToo: IOException) {
-            }
+        } catch (error: Exception) {
+            logDebug { "request failed: ${error.javaClass.simpleName}" }
         }
     }
+
+    private fun Socket.closeQuietly() {
+        try {
+            close()
+        } catch (ignored: IOException) {
+        }
+    }
+
+    /**
+     * Reads one request. The address and the token are checked before any route
+     * runs, so a client on the LAN cannot read, delete or add photos without the
+     * code shown on the TV.
+     */
+    private fun serve(input: InputStream, out: OutputStream) {
+        val requestLine = readLine(input)
+        if (requestLine.isNullOrEmpty()) {
+            writeResponse(out, 400, "text/plain", "bad request")
+            return
+        }
+        val parts = requestLine.split(" ")
+        if (parts.size < 2) {
+            writeResponse(out, 400, "text/plain", "bad request")
+            return
+        }
+        val method = parts[0]
+        val path = parts[1]
+
+        val headers = HashMap<String, String>()
+        var headerCount = 0
+        var headersDone = false
+        while (!headersDone) {
+            val line = readLine(input) ?: break
+            if (line.isEmpty()) {
+                headersDone = true
+                break
+            }
+            if (++headerCount > MAX_HEADERS) throw LineTooLong()
+            val colon = line.indexOf(':')
+            if (colon > 0) {
+                headers[line.substring(0, colon).trim().lowercase(Locale.US)] =
+                    line.substring(colon + 1).trim()
+            }
+        }
+        if (!headersDone) throw LineTooLong()
+
+        logDebug { "req $method ${path.substringBefore('?')} origin=${headers["origin"]}" }
+
+        // A browser may wait for this before it sends a form body.
+        if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+            out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.UTF_8))
+            out.flush()
+        }
+
+        if (!hostAllowed(headers["host"])) {
+            writeResponse(out, 403, "text/plain", "wrong address")
+            return
+        }
+        if (!originAllowed(headers["origin"])) {
+            writeResponse(out, 403, "text/plain", "cross-site request blocked")
+            return
+        }
+        if (!isPublic(path) && !authorized(path, headers)) {
+            Thread.sleep(AUTH_FAIL_DELAY_MS)
+            writeResponse(out, 401, "text/plain", "open the link shown on the TV")
+            return
+        }
+
+        when {
+            method == "POST" && path.startsWith("/unlock") ->
+                handleUnlock(input, out, headers, null)
+            method == "GET" && path.startsWith("/unlock") && queryParam(path, "pass") != null ->
+                handleUnlock(input, out, headers, queryParam(path, "pass"))
+            method == "GET" && path.startsWith("/unlock") ->
+                writeRedirect(out, absoluteRoot(headers), "")
+            method == "POST" && path.startsWith("/upload") -> handleUpload(input, out, path, headers)
+            method == "POST" && path.startsWith("/select") -> handleSelect(out, path)
+            method == "POST" && path.startsWith("/delete") -> handleDelete(out, path)
+            method == "GET" && path.startsWith("/photos.json") ->
+                writeResponse(out, 200, "application/json", json())
+            method == "GET" && path.startsWith("/manifest.webmanifest") ->
+                writeText(out, "manifest.webmanifest", "application/manifest+json",
+                    pageTitle(context), tvName(context))
+            method == "GET" && path.startsWith("/style.css") ->
+                writeAsset(out, "style.css", "text/css; charset=utf-8", 0)
+            method == "GET" && path.startsWith("/script.js") ->
+                writeAsset(out, "script.js", "application/javascript; charset=utf-8", 0)
+            method == "GET" && path.startsWith("/icon-192.png") ->
+                writeAsset(out, "icon-192.png", "image/png", 86400)
+            method == "GET" && path.startsWith("/icon-512.png") ->
+                writeAsset(out, "icon-512.png", "image/png", 86400)
+            method == "GET" && path.startsWith("/apple-touch-icon.png") ->
+                writeAsset(out, "apple-touch-icon.png", "image/png", 86400)
+            method == "GET" && path.startsWith("/thumb") -> handleThumb(out, path, headers)
+            method == "GET" && path == "/count" ->
+                writeResponse(out, 200, "text/plain", PhotoStore.images(context).size.toString())
+            method == "GET" && path.startsWith("/settings.json") ->
+                writeResponse(out, 200, "application/json",
+                    "{\"idle_ms\":" + PhotoStore.idleMs(context) +
+                        ",\"debug\":" + PhotoStore.debugLogs(context) + "}")
+            method == "POST" && path.startsWith("/idle") -> handleIdle(out, path)
+            method == "POST" && path.startsWith("/debug") -> handleDebug(out, path)
+            method == "GET" && (path == "/" || path.startsWith("/?")) -> {
+                if (!authorized(path, headers)) {
+                    Thread.sleep(AUTH_FAIL_DELAY_MS)
+                    writeResponse(out, 401, "text/html; charset=utf-8", loginPage(""))
+                    return
+                }
+                writeResponse(out, 200, "text/html; charset=utf-8",
+                    page(PhotoStore.images(context).size), tokenCookie())
+            }
+            else -> writeResponse(out, 404, "text/plain", "not found")
+        }
+    }
+
+    /**
+     * True for the page shell and the icons. They hold no photo data and no
+     * address, so the browser can fetch them before it has the cookie.
+     */
+    private fun isPublic(path: String): Boolean {
+        val clean = path.substringBefore('?')
+        return clean == "/" || clean == "/unlock" ||
+            clean == "/style.css" || clean == "/script.js" ||
+            clean == "/icon-192.png" || clean == "/icon-512.png" ||
+            clean == "/apple-touch-icon.png" || clean == "/manifest.webmanifest"
+    }
+
+    private fun authorized(path: String, headers: Map<String, String>): Boolean {
+        val expected = PhotoStore.token(context)
+        return listOf(
+            queryParam(path, "k"),
+            headers["x-foyer-token"],
+            cookieToken(headers)
+        ).any { tokenMatches(expected, it) }
+    }
+
+    private fun tokenMatches(expected: String, given: String?): Boolean {
+        if (given.isNullOrEmpty()) return false
+        val normalized = given.trim().lowercase(Locale.US)
+            .replace(SEPARATORS, "-")
+            .trim('-')
+        if (normalized.isEmpty()) return false
+        if (MessageDigest.isEqual(
+                expected.toByteArray(Charsets.UTF_8),
+                normalized.toByteArray(Charsets.UTF_8)
+            )
+        ) {
+            return true
+        }
+        val expectedFlat = expected.replace("-", "")
+        val givenFlat = normalized.replace("-", "")
+        return expectedFlat.isNotEmpty() && MessageDigest.isEqual(
+            expectedFlat.toByteArray(Charsets.UTF_8),
+            givenFlat.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    /** The cookie is set by the first valid QR visit, so later opens need no query. */
+    private fun cookieToken(headers: Map<String, String>): String? =
+        headers["cookie"]
+            ?.split(';')
+            ?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("$TOKEN_COOKIE=") }
+            ?.substringAfter('=')
+            ?.trim()
+
+    /**
+     * Rejects a Host that is not one of this TV's own addresses. This stops DNS
+     * rebinding, where a public name points at the TV after the page has loaded.
+     */
+    private fun hostAllowed(host: String?): Boolean {
+        val name = host
+            ?.takeIf { it.isNotEmpty() }
+            ?.let {
+                if (it.startsWith("[")) it.substringAfter('[').substringBefore(']')
+                else it.substringBefore(':')
+            }
+            ?.lowercase(Locale.US)
+            ?: return true
+        return name == "localhost" || name == "127.0.0.1" || name == "::1" ||
+            localAddresses().contains(name)
+    }
+
+    /** A cross-origin form or fetch is refused before it can change anything. */
+    private fun originAllowed(origin: String?): Boolean =
+        origin
+            ?.takeIf { it.isNotEmpty() }
+            ?.let {
+                it.startsWith("http://") &&
+                    hostAllowed(it.removePrefix("http://").trimEnd('/'))
+            }
+            ?: true
+
+    private fun localAddresses(): Set<String> = runCatching {
+        Collections.list(NetworkInterface.getNetworkInterfaces())
+            .filter { it.isUp }
+            .flatMap { Collections.list(it.inetAddresses) }
+            .filterIsInstance<Inet4Address>()
+            .filterNot { it.isLoopbackAddress }
+            .mapNotNull { it.hostAddress }
+            .toSet()
+    }.getOrDefault(emptySet())
 
     /** Serves a text asset with one placeholder replaced. */
     private fun writeText(out: OutputStream, name: String, type: String,
@@ -167,14 +340,15 @@ internal class PhotoServer private constructor(context: Context) {
             return
         }
         if (title != null) {
-            body = body.replace("__TV__", tvName ?: title)
-                .replace("__TITLE__", title)
+            body = body.replace("__TV__", jsonEscape(tvName ?: title))
+                .replace("__TITLE__", jsonEscape(title))
         }
         val bytes = body.toByteArray(Charsets.UTF_8)
         val head = "HTTP/1.0 200 OK\r\n" +
                 "Content-Type: $type\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
                 "Cache-Control: no-store\r\n" +
+                "X-Content-Type-Options: nosniff\r\n" +
                 "Connection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.UTF_8))
         out.write(bytes)
@@ -182,15 +356,7 @@ internal class PhotoServer private constructor(context: Context) {
     }
 
     private fun writeAsset(out: OutputStream, name: String, type: String, maxAgeSeconds: Int) {
-        val bytes = context.assets.open(name).use { input ->
-            val buffer = ByteArrayOutputStream()
-            val chunk = ByteArray(8192)
-            var read: Int
-            while (input.read(chunk).also { read = it } != -1) {
-                buffer.write(chunk, 0, read)
-            }
-            buffer.toByteArray()
-        }
+        val bytes = context.assets.open(name).use { it.readBytes() }
         val cache = if (maxAgeSeconds > 0) {
             "Cache-Control: max-age=$maxAgeSeconds\r\n"
         } else {
@@ -200,64 +366,178 @@ internal class PhotoServer private constructor(context: Context) {
                 "Content-Type: $type\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
                 cache +
+                "X-Content-Type-Options: nosniff\r\n" +
                 "Connection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.UTF_8))
         out.write(bytes)
         out.flush()
     }
 
+    /**
+     * The form posts the four words. A correct passphrase sets the cookie and
+     * sends the browser back to the photo page.
+     */
+    private fun handleUnlock(input: InputStream, out: OutputStream,
+                             headers: Map<String, String>, given: String?) {
+        val typed = given ?: formValue(input, headers, "pass")
+        val expected = PhotoStore.token(context)
+        val matched = tokenMatches(expected, typed)
+        logDebug {
+            "unlock len=${headers["content-length"]} match=$matched " +
+                "origin=${headers["origin"]}"
+        }
+        if (matched) {
+            val grant = absoluteRoot(headers) + "?k=" + URLEncoder.encode(expected, "UTF-8")
+            writeRedirect(out, grant, tokenCookie())
+            return
+        }
+        Thread.sleep(AUTH_FAIL_DELAY_MS)
+        writeResponse(out, 401, "text/html; charset=utf-8",
+            loginPage("That passphrase is not right. Try again."))
+    }
+
+    /** Reads one field from a form body. The body is capped before it is read. */
+    private fun formValue(input: InputStream, headers: Map<String, String>,
+                          key: String): String? {
+        val length = headers["content-length"]?.toLongOrNull() ?: return null
+        if (length <= 0 || length > MAX_FORM) return null
+        val body = ByteArray(length.toInt())
+        var read = 0
+        try {
+            while (read < body.size) {
+                val count = input.read(body, read, body.size - read)
+                if (count < 0) break
+                read += count
+            }
+        } catch (ignored: Exception) {
+            return null
+        }
+        if (read < body.size) return null
+        val text = String(body, 0, read, Charsets.UTF_8)
+        for (pair in text.split('&')) {
+            val equal = pair.indexOf('=')
+            if (equal > 0 && pair.substring(0, equal) == key) {
+                return try {
+                    URLDecoder.decode(pair.substring(equal + 1), "UTF-8")
+                } catch (ignored: Exception) {
+                    null
+                }
+            }
+        }
+        return null
+    }
+
+    private fun loginPage(error: String): String {
+        val html = readAsset("login.html")
+            ?: "<!doctype html><html><body><form method=post action=/unlock>" +
+                "<input name=pass><button>Open</button></form></body></html>"
+        return html.replace("__TITLE__", htmlEscape(pageTitle(context)))
+            .replace("__TV__", htmlEscape(tvName(context)))
+            .replace("__ERROR__", htmlEscape(error))
+    }
+
+    private fun tokenCookie(): String =
+        "Set-Cookie: $TOKEN_COOKIE=${PhotoStore.token(context)}; " +
+            "Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000\r\n"
+
+    private fun writeRedirect(out: OutputStream, location: String, extraHeaders: String) {
+        val body = "<!doctype html><meta charset=\"utf-8\">" +
+            "<a href=\"" + htmlEscape(location) + "\">Open photos</a>"
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val head = "HTTP/1.0 303 See Other\r\n" +
+            "Location: $location\r\n" +
+            "Content-Type: text/html; charset=utf-8\r\n" +
+            "Content-Length: ${bytes.size}\r\n" +
+            "Cache-Control: no-store\r\n" +
+            "X-Content-Type-Options: nosniff\r\n" +
+            "X-Frame-Options: DENY\r\n" +
+            "Referrer-Policy: no-referrer\r\n" +
+            extraHeaders +
+            "Connection: close\r\n\r\n"
+        out.write(head.toByteArray(Charsets.UTF_8))
+        out.write(bytes)
+        out.flush()
+    }
+
+    /** Absolute root URL, so a browser never sees a bare relative redirect. */
+    private fun absoluteRoot(headers: Map<String, String>): String =
+        headers["host"]
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { "http://$it/" }
+            ?: "http://${address() ?: "127.0.0.1"}:$port/"
+
     private fun handleUpload(input: InputStream, out: OutputStream, path: String,
                              headers: Map<String, String>) {
-        var name = queryParam(path, "name")
-        if (name.isNullOrEmpty()) {
+        val rawName = queryParam(path, "name")
+        if (rawName.isNullOrEmpty()) {
             writeResponse(out, 400, "text/plain", "missing name")
             return
         }
-        name = safeName(name)
+        val name = safeName(rawName)
         if (name == null) {
             writeResponse(out, 400, "text/plain", "unsupported file type")
             return
         }
 
-        var length = 0L
-        headers["content-length"]?.let {
-            length = it.toLongOrNull() ?: 0L
-        }
+        val length = headers["content-length"]?.toLongOrNull() ?: 0L
         if (length <= 0 || length > MAX_UPLOAD) {
             writeResponse(out, 413, "text/plain", "file too large")
             return
         }
 
-        val dir = File(UPLOAD_DIR)
-        if (!dir.exists() && !dir.mkdirs()) {
-            writeResponse(out, 500, "text/plain", "cannot create folder")
+        if (!uploadPermit.tryAcquire()) {
+            writeResponse(out, 503, "text/plain", "another upload is running")
             return
         }
-
-        val target = unique(dir, name)
-        val fileOut = FileOutputStream(target)
-        val buffer = ByteArray(64 * 1024)
-        var remaining = length
         try {
-            while (remaining > 0) {
-                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                if (read < 0) break
-                fileOut.write(buffer, 0, read)
-                remaining -= read
+            val dir = File(UPLOAD_DIR)
+            if (!dir.exists() && !dir.mkdirs()) {
+                writeResponse(out, 507, "text/plain", "cannot create folder")
+                return
             }
+            val existing = dir.listFiles()?.filter { it.isFile } ?: emptyList()
+            val used = existing.sumOf { it.length() }
+            if (existing.size >= MAX_UPLOAD_FILES || used + length > MAX_UPLOAD_TOTAL) {
+                writeResponse(out, 507, "text/plain", "slideshow folder is full")
+                return
+            }
+            if (dir.usableSpace - length < MIN_FREE_BYTES) {
+                writeResponse(out, 507, "text/plain", "not enough free space")
+                return
+            }
+
+            val target = unique(dir, name)
+            val fileOut = FileOutputStream(target)
+            val buffer = ByteArray(64 * 1024)
+            var remaining = length
+            try {
+                while (remaining > 0) {
+                    val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                    if (read < 0) break
+                    fileOut.write(buffer, 0, read)
+                    remaining -= read
+                }
+            } finally {
+                fileOut.close()
+            }
+
+            if (remaining > 0) {
+                target.delete()
+                writeResponse(out, 500, "text/plain", "upload interrupted")
+                return
+            }
+            if (!looksLikeImage(target)) {
+                target.delete()
+                writeResponse(out, 415, "text/plain", "not an image")
+                return
+            }
+
+            PhotoStore.invalidate()
+            PhotoStore.addToSelection(context, target.absolutePath)
+            writeResponse(out, 200, "text/plain", "ok")
         } finally {
-            fileOut.close()
+            uploadPermit.release()
         }
-
-        if (remaining > 0) {
-            target.delete()
-            writeResponse(out, 500, "text/plain", "upload interrupted")
-            return
-        }
-
-        PhotoStore.invalidate()
-        PhotoStore.addToSelection(context, target.absolutePath)
-        writeResponse(out, 200, "text/plain", "ok")
     }
 
     private fun handleIdle(out: OutputStream, path: String) {
@@ -275,6 +555,26 @@ internal class PhotoServer private constructor(context: Context) {
         writeResponse(out, 200, "text/plain", "ok")
     }
 
+    /** Debug lines go to logcat only when the page setting is on. */
+    private fun logDebug(message: () -> String) {
+        if (PhotoStore.debugLogs(context)) Log.d(TAG, message())
+    }
+
+    /** Turns the request log on or off. Off is the default. */
+    private fun handleDebug(out: OutputStream, path: String) {
+        val on = when (queryParam(path, "on")) {
+            "1" -> true
+            "0" -> false
+            else -> {
+                writeResponse(out, 400, "text/plain", "missing on")
+                return
+            }
+        }
+        PhotoStore.setDebugLogs(context, on)
+        if (on) Log.d(TAG, "debug logs on")
+        writeResponse(out, 200, "text/plain", if (on) "on" else "off")
+    }
+
     private fun handleSelect(out: OutputStream, path: String) {
         val name = queryParam(path, "name")
         val on = queryParam(path, "on")
@@ -289,9 +589,9 @@ internal class PhotoServer private constructor(context: Context) {
     }
 
     private fun handleDelete(out: OutputStream, path: String) {
-        val file = resolve(queryParam(path, "name"))
+        val file = resolveUpload(queryParam(path, "name"))
         if (file == null) {
-            writeResponse(out, 404, "text/plain", "not found")
+            writeResponse(out, 403, "text/plain", "only uploaded photos can be deleted")
             return
         }
         val absolute = file.absolutePath
@@ -359,56 +659,76 @@ internal class PhotoServer private constructor(context: Context) {
     }
 
     private fun json(): String {
-        val photos = PhotoStore.images(context)
         val selected = PhotoStore.selected(context)
-        val json = StringBuilder("[")
-        for ((i, photo) in photos.withIndex()) {
+        return PhotoStore.images(context).joinToString(prefix = "[", postfix = "]") { photo ->
             val file = File(photo)
-            if (i > 0) json.append(',')
-            json.append("{\"name\":\"").append(escape(file.name)).append("\",")
-                .append("\"selected\":").append(selected.contains(photo)).append(',')
-                .append("\"v\":").append(file.lastModified()).append('}')
+            "{\"name\":\"${jsonEscape(file.name)}\"," +
+                "\"selected\":${photo in selected}," +
+                "\"del\":${photo.startsWith(UPLOAD_DIR + "/")}," +
+                "\"v\":${file.lastModified()}}"
         }
-        json.append(']')
-        return json.toString()
     }
 
-    private fun resolve(name: String?): File? {
-        if (name == null) return null
-        val slash = maxOf(name.lastIndexOf('/'), name.lastIndexOf('\\'))
-        val base = if (slash >= 0) name.substring(slash + 1) else name
-        for (photo in PhotoStore.images(context)) {
-            val file = File(photo)
-            if (file.name == base && file.isFile) return file
-        }
-        return null
+    private fun resolve(name: String?): File? =
+        name
+            ?.let { baseName(it) }
+            ?.let { base ->
+                PhotoStore.images(context)
+                    .map(::File)
+                    .firstOrNull { it.name == base && it.isFile }
+            }
+
+    /** Only files in the upload folder can be deleted from the page. */
+    private fun resolveUpload(name: String?): File? =
+        name
+            ?.let { baseName(it) }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { base ->
+                File(UPLOAD_DIR).listFiles()
+                    ?.firstOrNull { it.isFile && it.name == base }
+            }
+
+    /** The upload name is checked, but the bytes must look like an image too. */
+    private fun looksLikeImage(file: File): Boolean {
+        val head = ByteArray(12)
+        val read = runCatching {
+            var total = 0
+            file.inputStream().use { input ->
+                while (total < head.size) {
+                    val count = input.read(head, total, head.size - total)
+                    if (count < 0) break
+                    total += count
+                }
+            }
+            total
+        }.getOrDefault(-1)
+        if (read < 4) return false
+        val jpeg = head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() &&
+            head[2] == 0xFF.toByte()
+        val png = head[0] == 0x89.toByte() && head[1] == 0x50.toByte() &&
+            head[2] == 0x4E.toByte() && head[3] == 0x47.toByte()
+        val bmp = head[0] == 0x42.toByte() && head[1] == 0x4D.toByte()
+        val webp = read >= 12 && head[0] == 0x52.toByte() && head[1] == 0x49.toByte() &&
+            head[2] == 0x46.toByte() && head[3] == 0x46.toByte() &&
+            head[8] == 0x57.toByte() && head[9] == 0x45.toByte() &&
+            head[10] == 0x42.toByte() && head[11] == 0x50.toByte()
+        return jpeg || png || bmp || webp
     }
 
     private fun page(photoCount: Int): String {
-        val url = localUrl() ?: "the TV address"
+        val url = localUrl(context) ?: "the TV address"
         val html = readAsset("index.html")
-            ?: "<!doctype html><html><body><h1>TV Photos</h1><p>$url</p></body></html>"
-        return html.replace("__TITLE__", pageTitle(context))
+            ?: "<!doctype html><html><body><h1>TV Photos</h1><p>" +
+                htmlEscape(url) + "</p></body></html>"
+        return html.replace("__TITLE__", htmlEscape(pageTitle(context)))
             .replace("__CREDIT__", "")
-            .replace("__URL__", url)
+            .replace("__URL__", htmlEscape(url))
             .replace("__COUNT__", photoCount.toString())
     }
 
-    private fun readAsset(name: String): String? {
-        return try {
-            context.assets.open(name).use { input ->
-                val out = ByteArrayOutputStream()
-                val buffer = ByteArray(8 * 1024)
-                var read: Int
-                while (input.read(buffer).also { read = it } != -1) {
-                    out.write(buffer, 0, read)
-                }
-                out.toString(Charsets.UTF_8.name())
-            }
-        } catch (ignored: Exception) {
-            null
-        }
-    }
+    private fun readAsset(name: String): String? = runCatching {
+        context.assets.open(name).use { it.readBytes().toString(Charsets.UTF_8) }
+    }.getOrNull()
 
     companion object {
         /** Set while a settings screen is open, so the idle timer stays quiet. */
@@ -421,6 +741,29 @@ internal class PhotoServer private constructor(context: Context) {
 
         private const val MAX_UPLOAD = 30L * 1024 * 1024
         private const val UPLOAD_DIR = "/sdcard/Pictures/Slideshow"
+
+        /** Keep the page usable on a 1 GB TV, and stop a single client from filling it. */
+        private const val MAX_UPLOAD_FILES = 500
+        private const val MAX_UPLOAD_TOTAL = 1L * 1024 * 1024 * 1024
+        private const val MIN_FREE_BYTES = 256L * 1024 * 1024
+
+        /** Bounds on the request parser and the accept loop. */
+        private const val MAX_LINE = 8 * 1024
+        private const val MAX_HEADERS = 100
+        private const val MAX_CONNECTIONS = 16
+        private const val REQUEST_TIMEOUT_MS = 30_000
+
+        /** The unlock form is tiny. A slow wrong guess costs a short pause. */
+        private const val MAX_FORM = 2048
+        private const val AUTH_FAIL_DELAY_MS = 250L
+
+        /** Name of the cookie that holds the token after the first QR visit. */
+        private const val TOKEN_COOKIE = "foyer_token"
+
+        private const val TAG = "Foyer"
+
+        /** Spaces, en dashes, underscores and repeats all count as one separator. */
+        private val SEPARATORS = Regex("[^a-z0-9]+")
 
         /** Tiles are at most 174 px wide, so 400 px covers a 2x screen. */
         private const val THUMB_SIZE = 400
@@ -449,72 +792,92 @@ internal class PhotoServer private constructor(context: Context) {
             }
         }
 
-        private fun escape(value: String): String =
-            value.replace("\\", "\\\\").replace("\"", "\\\"")
-
-        private fun unique(dir: File, name: String): File {
-            var candidate = File(dir, name)
-            if (!candidate.exists()) return candidate
-            val dot = name.lastIndexOf('.')
-            val base = if (dot > 0) name.substring(0, dot) else name
-            val extension = if (dot > 0) name.substring(dot) else ""
-            var index = 1
-            while (candidate.exists()) {
-                candidate = File(dir, "$base-$index$extension")
-                index++
-            }
-            return candidate
-        }
-
-        private fun safeName(raw: String): String? {
-            val slash = maxOf(raw.lastIndexOf('/'), raw.lastIndexOf('\\'))
-            var name = if (slash >= 0) raw.substring(slash + 1) else raw
-            name = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val lower = name.lowercase(Locale.US)
-            if (!(lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
-                    lower.endsWith(".webp") || lower.endsWith(".bmp"))
-            ) {
-                return null
-            }
-            return name
-        }
-
-        private fun queryParam(path: String, key: String): String? {
-            val question = path.indexOf('?')
-            if (question < 0) return null
-            val query = path.substring(question + 1)
-            for (pair in query.split("&")) {
-                val equals = pair.indexOf('=')
-                if (equals > 0 && pair.substring(0, equals) == key) {
-                    return try {
-                        URLDecoder.decode(pair.substring(equals + 1), "UTF-8")
-                    } catch (ignored: Exception) {
-                        null
+        private fun jsonEscape(value: String): String {
+            val out = StringBuilder(value.length + 8)
+            for (character in value) {
+                when (character) {
+                    '\\' -> out.append("\\\\")
+                    '"' -> out.append("\\\"")
+                    '\n' -> out.append("\\n")
+                    '\r' -> out.append("\\r")
+                    '\t' -> out.append("\\t")
+                    else -> if (character < ' ') {
+                        out.append(String.format(Locale.US, "\\u%04x", character.code))
+                    } else {
+                        out.append(character)
                     }
                 }
             }
-            return null
+            return out.toString()
         }
+
+        private fun htmlEscape(value: String): String = value
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
+
+        private fun unique(dir: File, name: String): File {
+            val dot = name.lastIndexOf('.')
+            val base = if (dot > 0) name.substring(0, dot) else name
+            val extension = if (dot > 0) name.substring(dot) else ""
+            return generateSequence(0) { it + 1 }
+                .map { index -> File(dir, if (index == 0) name else "$base-$index$extension") }
+                .first { !it.exists() }
+        }
+
+        private fun baseName(raw: String): String =
+            raw.substring(maxOf(raw.lastIndexOf('/'), raw.lastIndexOf('\\')) + 1)
+
+        private fun safeName(raw: String): String? =
+            baseName(raw)
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .takeIf { PhotoStore.isImage(it) }
+
+        private fun queryParam(path: String, key: String): String? =
+            path.substringAfter('?', "")
+                .split('&')
+                .asSequence()
+                .map { it.substringBefore('=') to it.substringAfter('=', "") }
+                .firstOrNull { (name, _) -> name == key }
+                ?.second
+                ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
 
         private fun readLine(input: InputStream): String? {
             val buffer = ByteArrayOutputStream()
             var value = input.read()
             while (value != -1 && value != '\n'.code) {
-                if (value != '\r'.code) buffer.write(value)
+                if (value != '\r'.code) {
+                    if (buffer.size() >= MAX_LINE) throw LineTooLong()
+                    buffer.write(value)
+                }
                 value = input.read()
             }
             if (value == -1 && buffer.size() == 0) return null
             return buffer.toString(Charsets.UTF_8.name())
         }
 
-        private fun writeResponse(out: OutputStream, code: Int, type: String, body: String) {
+        private fun writeResponse(out: OutputStream, code: Int, type: String, body: String,
+                                  extraHeaders: String = "") {
             val bytes = body.toByteArray(Charsets.UTF_8)
-            val head = "HTTP/1.0 $code ${reason(code)}\r\n" +
-                    "Content-Type: $type\r\n" +
-                    "Content-Length: ${bytes.size}\r\n" +
-                    "Cache-Control: no-store\r\n" +
-                    "Connection: close\r\n\r\n"
-            out.write(head.toByteArray(Charsets.UTF_8))
+            val head = StringBuilder()
+            head.append("HTTP/1.0 $code ${reason(code)}\r\n")
+                .append("Content-Type: $type\r\n")
+                .append("Content-Length: ${bytes.size}\r\n")
+                .append("Cache-Control: no-store\r\n")
+                .append("X-Content-Type-Options: nosniff\r\n")
+                .append("X-Frame-Options: DENY\r\n")
+                .append("Referrer-Policy: no-referrer\r\n")
+            if (type.startsWith("text/html")) {
+                head.append("Content-Security-Policy: default-src 'self'; ")
+                    .append("img-src 'self' data:; style-src 'self' 'unsafe-inline'; ")
+                    .append("script-src 'self'; connect-src 'self'; ")
+                    .append("frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n")
+            }
+            head.append(extraHeaders)
+            head.append("Connection: close\r\n\r\n")
+            out.write(head.toString().toByteArray(Charsets.UTF_8))
             out.write(bytes)
             out.flush()
         }
@@ -523,49 +886,47 @@ internal class PhotoServer private constructor(context: Context) {
             200 -> "OK"
             304 -> "Not Modified"
             400 -> "Bad Request"
+            401 -> "Unauthorized"
+            403 -> "Forbidden"
             404 -> "Not Found"
             413 -> "Payload Too Large"
+            415 -> "Unsupported Media Type"
+            431 -> "Request Header Fields Too Large"
             500 -> "Internal Server Error"
+            503 -> "Service Unavailable"
+            507 -> "Insufficient Storage"
             else -> "OK"
         }
 
-        fun address(): String? {
-            try {
-                for (network in Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                    if (network.isLoopback || !network.isUp) continue
-                    for (address in Collections.list(network.inetAddresses)) {
-                        if (address is Inet4Address && !address.isLoopbackAddress) {
-                            return address.hostAddress
-                        }
-                    }
-                }
-            } catch (ignored: Exception) {
-            }
-            return null
-        }
+        fun address(): String? = runCatching {
+            Collections.list(NetworkInterface.getNetworkInterfaces())
+                .filter { !it.isLoopback && it.isUp }
+                .flatMap { Collections.list(it.inetAddresses) }
+                .filterIsInstance<Inet4Address>()
+                .firstOrNull { !it.isLoopbackAddress }
+                ?.hostAddress
+        }.getOrNull()
 
-        /** Full address of the page, for the QR code on the TV. */
-        fun localUrl(): String? {
+        /** Full address of the page, for the QR code on the TV. It carries the token. */
+        fun localUrl(context: Context): String? {
             val ip = address() ?: return null
             val currentPort = instance?.port ?: DEFAULT_PORT
-            return "http://$ip:$currentPort"
+            return "http://$ip:$currentPort/?k=${PhotoStore.token(context)}"
         }
 
         /** Name of the TV, for the page title. "Living Room TV" becomes "Living Room". */
         fun tvName(context: Context): String {
-            val stored = try {
+            val stored = runCatching {
                 Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
-            } catch (ignored: Exception) {
-                null
-            }
-            val name = stored?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+            return (stored?.takeIf { it.isNotBlank() }
                 ?: Build.MODEL?.takeIf { it.isNotBlank() }
-                ?: "TV"
-            var trimmed = name.trim()
-            if (trimmed.lowercase(Locale.US).endsWith(" tv")) {
-                trimmed = trimmed.dropLast(3).trim()
-            }
-            return trimmed.ifEmpty { "TV" }
+                ?: "TV")
+                .trim()
+                .removeSuffix(" TV")
+                .removeSuffix(" tv")
+                .trim()
+                .ifEmpty { "TV" }
         }
 
         /** Heading for the QR screen, for example "Photos on the Bedroom TV". */
