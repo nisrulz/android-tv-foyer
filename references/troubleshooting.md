@@ -14,7 +14,7 @@
 | No file picker on the TV | 6 |
 | Debloat loop stops after one package | 7 |
 | QR does not decode | 8 |
-| Wallpaper gone, hint visible | 9 (selection or All files access) |
+| Wallpaper gone, hint visible | 9 (selection or photo read permission) |
 | App labels clipped | 10 |
 | Focused tile clipped by the row | 11 |
 | Clock looks like a box | 12 |
@@ -118,13 +118,15 @@ Fix: persist on every toggle instead of on Back, and drop the "Clear" button fro
 
 The picker was removed later. All photo management now happens on the phone page, so the class no longer exists.
 
-On Android 11 and newer the same hint means **All files access** is missing, not a selection problem. Direct file access to `/sdcard/Pictures` needs it. Grant it with:
+On Android 13 and newer the hint means **READ_MEDIA_IMAGES** is missing. On older releases it means **READ_EXTERNAL_STORAGE** is missing. Grant it with:
 
 ```bash
-adb shell appops set app.github.nisrulz.foyer.tv MANAGE_EXTERNAL_STORAGE allow
+adb shell pm grant app.github.nisrulz.foyer.tv android.permission.READ_MEDIA_IMAGES
+# or, on Android 12 and older:
+adb shell pm grant app.github.nisrulz.foyer.tv android.permission.READ_EXTERNAL_STORAGE
 ```
 
-Or on the TV: Settings -> Apps -> Foyer -> All files access.
+Or on the TV: Settings -> Apps -> Foyer -> Photos and media.
 
 ## 10. App labels clipped at the bottom
 

@@ -14,6 +14,7 @@ No account. No cloud. No analytics. Nothing leaves your network. The photo page 
 - **One short app row.** Sorted by what you open. Play Store and Settings stay at the end.
 - **Slideshow.** The remote switches photos at once. It starts alone after the TV sits idle.
 - **Photos from a phone.** Scan the QR on the TV, pick photos, watch the progress.
+- **Your folders only.** Choose which TV photo folders the slideshow may read. Uploads stay in Foyer's private storage.
 - **A fresh passphrase.** Choose New passphrase on the TV. The old link and any open page stop at once.
 - **Debloat.** Removes vendor tracking and ads. Every removal has a rollback.
 - **Tiny.** About 70 KB. Kotlin. No Gradle, no AndroidX, no background services.
@@ -44,6 +45,8 @@ The screenshots use a demo address (`192.168.1.50`). Your TV shows its own.
 **One step needs your hands.** On the TV, turn on network debugging:
 
 `Settings → About → tap Build number 7 times → Developer options → enable USB debugging and Network debugging`.
+
+After setup, turn **Network debugging** off again. ADB over TCP is full device control. `scripts/lockdown.sh <serial>` does it for you.
 
 Then leave the TV on and connected to the same Wi-Fi as your computer.
 

@@ -48,10 +48,18 @@ If nothing shows up: network debugging is off, the Wi-Fi is a guest network, or 
 scripts/install.sh <serial> --build
 ```
 
-This builds the APK, installs it, grants storage access (All files access on Android 11+), sets Foyer as the home screen and runs the checks.
+This builds the APK, installs it, grants photo read access, sets Foyer as the home screen and runs the checks.
+
+After setup, turn Network debugging off. ADB over TCP is full device control:
+
+```bash
+scripts/lockdown.sh <serial>
+```
 
 ## 3. Send photos
 
 Open the transfer button on the TV. Scan the QR code. Or open `http://<tv-ip>:<port>` in a browser and type the four words shown on the TV. The QR link is `http://<tv-ip>:<port>/?k=<words>` on plain HTTP. The passphrase is the door key; a bare address shows only the unlock page.
+
+In **Settings**, choose which TV photo folders the slideshow may read. Uploads stay in Foyer's private storage.
 
 To replace the passphrase, select **New passphrase** on the TV and confirm. The old link and every open page stop working at once.

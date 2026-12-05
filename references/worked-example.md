@@ -58,8 +58,8 @@ Removed on this TV: all Xiaomi telemetry, PatchWall, Play Movies/Games, recommen
 | `MainActivity` | HOME activity. Wallpaper slideshow, clock, usage-sorted app row, transfer menu, idle timer, HTTP server bootstrap |
 | `SlideshowActivity` | Full-screen photo mode, D-pad left/right, Back exits |
 | `SendActivity` | Two panes: a large QR code, plus short steps, the address, the passphrase, and a New passphrase button. Holds the idle timer while it is open |
-| `PhotoServer` | Plain HTTP server on the saved port (default 8488): page, upload, select, delete, thumbnails, settings, page title |
-| `PhotoStore` | File scan, selection prefs, bitmap decode, idle prefs |
+| `PhotoServer` | Plain HTTP server on the saved port (default 8488): page, upload, select, delete, thumbnails, settings, folders, audit, page title |
+| `PhotoStore` | MediaStore scan, folder and selection prefs, bitmap decode, audit log, idle prefs |
 | `QrCode` | Self-contained QR encoder (byte mode, level L, versions 1-4) |
 | `BootReceiver` | Starts the server and the home activity after boot |
 
@@ -78,15 +78,20 @@ Layout constants worth keeping:
 ## Storage and prefs
 
 ```
-/sdcard/Pictures/Slideshow/       uploads land here
-/sdcard/Pictures, /sdcard/DCIM, /sdcard/Download   scanned for images
+app-private external Pictures/       uploads land here
+MediaStore images in selected buckets  scanned for images
 
 shared_prefs/foyer.xml
-  photos      StringSet of absolute paths (absent = all photos)
+  photos      StringSet of content URIs or upload paths (absent = all photos)
+  folders     StringSet of MediaStore bucket names (absent = Pictures, Camera, Slideshow)
+  debug       boolean, off by default
+  token       four-word passphrase
   configured  boolean
   idle_ms     long, default 60000, 0 = off
   port        int, HTTP port this TV serves on, written once (default 8488)
   u:<pkg/act> int, launches from the launcher; sorts the app row by use
+
+files/audit.log  last 64 KB of uploads, deletes, folder changes and passphrase resets
 ```
 
-The app is not debuggable, so `run-as` cannot read prefs. To reset behaviour without adb on the TV: `pm clear app.github.nisrulz.foyer.tv` then re-grant storage permissions.
+The app is not debuggable, so `run-as` cannot read prefs. To reset behaviour without adb on the TV: `pm clear app.github.nisrulz.foyer.tv` then re-grant the photo permission.

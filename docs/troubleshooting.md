@@ -31,13 +31,29 @@ Expected. The page is plain HTTP on your own LAN. A self-made certificate does n
 
 ## The launcher opens but has no wallpaper
 
-On Android 11 and newer, direct file access needs All files access:
+Foyer needs read access to your photos. On Android 13 and newer:
 
 ```bash
-adb shell appops set app.github.nisrulz.foyer.tv MANAGE_EXTERNAL_STORAGE allow
+adb shell pm grant app.github.nisrulz.foyer.tv android.permission.READ_MEDIA_IMAGES
 ```
 
-Then press Home. `scripts/verify.sh <serial>` checks it. On older Android, grant the storage permissions with `pm grant`.
+On Android 12 and older:
+
+```bash
+adb shell pm grant app.github.nisrulz.foyer.tv android.permission.READ_EXTERNAL_STORAGE
+```
+
+Then press Home. `scripts/verify.sh <serial>` checks it. Or on the TV: Settings -> Apps -> Foyer -> Photos and media.
+
+## Network debugging stays on
+
+ADB over TCP is full device control, much more than the photo page. After setup, run:
+
+```bash
+scripts/lockdown.sh <serial>
+```
+
+Or turn off **Network debugging** on the TV. Use USB when you need to manage it again.
 
 ## More fixes
 

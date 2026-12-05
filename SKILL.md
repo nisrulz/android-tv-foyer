@@ -131,7 +131,7 @@ The list covers the common brands. Packages that are not installed are skipped, 
 scripts/install.sh <serial> --build
 ```
 
-That builds with `app/build.sh`, installs, grants storage access (legacy permissions, or All files access on Android 11+), sets HOME, and runs `verify.sh`. If HOME does not change, the script prints the reversible fix: `pm uninstall --user 0 <stock.launcher>`.
+That builds with `app/build.sh`, installs, grants photo read access (`READ_MEDIA_IMAGES` on Android 13+, `READ_EXTERNAL_STORAGE` below), sets HOME, and runs `verify.sh`. If HOME does not change, the script prints the reversible fix: `pm uninstall --user 0 <stock.launcher>`.
 
 Requirements to build: JDK 17+, Kotlin 2.x, Android SDK build-tools 36 (34 crashes `d8` on JDK 21), a platform jar (android-37 and up), `zip`, and `~/.android/debug.keystore`. The SDK path defaults to `~/Library/Android/sdk` on macOS and `~/Android/Sdk` on Linux; set `ANDROID_SDK` for another path. The app targets Android 16 (API 36) and runs on Android 7 (API 24) and up.
 
@@ -159,7 +159,7 @@ Run `scripts/doctor.sh <serial>` first. It names the failing layer. If the cause
 | Device offline after reboot | `adb connect <serial>` again. The proxy must still run. |
 | `d8` throws `NullPointerException` | build-tools 34. Use 36. |
 | `set-home-activity` prints Success, home unchanged | Remove the stock launcher for user 0. Reverse with `install-existing`. |
-| Launcher opens, no wallpaper | Storage access missing (All files access on Android 11+), or an empty selection. |
+| Launcher opens, no wallpaper | Photo read access missing (`READ_MEDIA_IMAGES` on Android 13+, `READ_EXTERNAL_STORAGE` below), or an empty selection. |
 | QR will not scan | Format bits were not reserved before data placement. See entry 8. |
 | Labels clipped in the app row | Row height below the text budget. Raise it, do not shrink the label. |
 | App row cut at the edges on focus | Idle scale 0.86, focus 1.12, plus `clipChildren(false)` on every parent. |
@@ -182,21 +182,23 @@ icons are public. `Host` must be one of the TV's own addresses, and a cross-site
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/` | Page from `app/assets/index.html` after unlock, with `__TITLE__`, `__CREDIT__`, `__URL__` filled, and the cookie set. Without the passphrase it serves `login.html` with `401` |
-| POST | `/unlock` | Form field `pass`; a correct passphrase sets the cookie and redirects to `/?k=<words>`, so the page also opens when cookies are blocked |
-| GET | `/unlock` | Redirects to `/` (login page or app, depending on the cookie) |
+| POST | `/unlock` | Form field `pass`; a correct passphrase sets the cookie and redirects to `/?k=<words>` |
+| GET | `/unlock?pass=` | Same check for the GET form; a bare `/unlock` redirects to `/` |
 | GET | `/style.css` | Page styles (public) |
 | GET | `/script.js` | Page code (public) |
 | GET | `/photos.json` | `[{"name":"...","selected":true,"del":false,"v":1764...}]` |
 | GET | `/thumb?name=&v=` | 400 px JPEG, `ETag`, cached for a day |
 | GET | `/count` | Number of photos |
-| GET | `/settings.json` | `{"idle_ms":60000,"debug":false}` |
+| GET | `/settings.json` | `{"idle_ms":60000,"debug":false,"folders":[{"name":"Pictures","on":true}]}` |
+| GET | `/audit` | App-private audit log: uploads, deletes, folder changes, passphrase resets |
 | GET | `/manifest.webmanifest` | Name and icons for "Add to Home screen" (public) |
 | GET | `/icon-192.png`, `/icon-512.png`, `/apple-touch-icon.png` | Icons (public) |
-| POST | `/upload?name=` | Raw body, max 30 MB, image bytes only |
+| POST | `/upload?name=` | Raw body, max 30 MB; decoded and re-encoded as JPEG/PNG |
 | POST | `/select?name=&on=0\|1` | Include or exclude |
 | POST | `/delete?name=` | Delete an upload; other photos are refused |
 | POST | `/idle?ms=` | Auto-slideshow timeout, `0` off |
 | POST | `/debug?on=0\|1` | Debug logs, off by default |
+| POST | `/folder?name=&on=0\|1` | Include or exclude a MediaStore folder |
 
 Server facts worth keeping:
 
@@ -206,9 +208,11 @@ Server facts worth keeping:
 - New passphrase replaces `token` in prefs. Old links and old cookies fail on the next request.
 - A wrong passphrase waits 250 ms before the reply, so a guess loop is slow.
 - Debug logs are off by default. The page settings toggle writes `debug` in prefs. When it is on, `adb logcat -s Foyer` shows requests, unlock results and failed connections.
-- Uploads: one at a time, max 500 files and 1 GB in `/sdcard/Pictures/Slideshow`, at least 256 MB left on the device.
 - Four launch counters per app in prefs sort the app row by use.
-- Uploads stream to `/sdcard/Pictures/Slideshow/`. Scanned folders: `Pictures`, `DCIM`, `Download`.
+- Uploads: one at a time, max 500 files and 1 GB in the app-private Pictures folder, at least 256 MB left on the device. Uploads are decoded and re-encoded, so malformed files and metadata are dropped.
+- MediaStore folders are scanned. The page settings can turn each folder on or off; the defaults are `Pictures`, `Camera` and `Slideshow`. No all-files permission is used.
+- The audit log is capped at 64 KB and kept in app-private storage. It does not contain the passphrase.
+- Network ADB is a bigger hole than the photo page. After setup, run `scripts/lockdown.sh <serial>` or turn off Network debugging on the TV.
 - The page follows the system theme on a first visit, then remembers the choice in `localStorage`.
 
 ## Design rules that must not regress
@@ -245,6 +249,7 @@ Each one was a round of feedback. Change them only with a screenshot to prove th
 | `scripts/inventory.sh` | Sort packages into keep, home, bloat, core, unknown |
 | `scripts/install.sh` | Build, install, grant, set home, verify |
 | `scripts/verify.sh` | Pass/fail checks with the next command per failure |
+| `scripts/lockdown.sh` | Turn off network ADB after setup |
 | `scripts/debloat.sh`, `restore.sh` | Removal with rollback, and restore |
 | `scripts/adbproxy.sh` | macOS Local Network workaround |
 | `scripts/lib.sh` | Shared output, error and adb helpers |
