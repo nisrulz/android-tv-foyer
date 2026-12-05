@@ -162,7 +162,8 @@ Run `scripts/doctor.sh <serial>` first. It names the failing layer. If the cause
 | Launcher opens, no wallpaper | Storage access missing (All files access on Android 11+), or an empty selection. |
 | QR will not scan | Format bits were not reserved before data placement. See entry 8. |
 | Labels clipped in the app row | Row height below the text budget. Raise it, do not shrink the label. |
-| App row cut at the edges on focus | Resting scale must be 0.94 and parents need `clipChildren(false)`. |
+| App row cut at the edges on focus | Idle scale 0.86, focus 1.12, plus `clipChildren(false)` on every parent. |
+| App card is blank or shows another app's art | The app has no TV banner. Check `ActivityInfo.loadBanner`; the icon card is the fallback. |
 | Page shows stale photos | `Cache-Control: no-store` is set; force one refresh. |
 | Phone shows "Not secure" | Expected on plain HTTP. Do not add a private CA; see entry 16b. |
 | Slideshow opens over the QR screen | `PhotoServer.holdSlideshow` is not set. Entry 19. |
@@ -199,23 +200,25 @@ Server facts worth keeping:
 
 Each one was a round of feedback. Change them only with a screenshot to prove the result.
 
-1. **The wallpaper is the product.** One bottom row, horizontal scroll only, `max(19% of panel, dp(72))` tall.
+1. **The wallpaper is the product.** One bottom row of 16:9 cards, horizontal scroll only, `max(20% of panel, dp(72))` tall, with `dp(10)` of air at the screen edge and above and below the resting cards.
 2. **The row learns.** Sort by launch count, then label. Play Store and Settings stay at the far end.
-3. **Focus does not resize past the resting size.** Idle 0.94, focus 1.0, `clipChildren(false)` on every parent in the chain.
-4. **The clock has no card.** A blurred copy of the wallpaper corner, masked by two linear alpha gradients. No rectangle.
-5. **Top buttons are transparent.** Equal size, zero padding, rounded-square highlight only on focus.
-6. **Settings gets a tile.** After the stock launcher is gone, nothing else exposes the system settings app.
-7. **Labels get room.** Budget icon plus label plus padding, and set `includeFontPadding(false)`.
-8. **Landscape fills, portrait is letterboxed.** `CENTER_CROP` versus `FIT_CENTER`, chosen per bitmap. Never rotate.
-9. **The QR screen is one big code plus the URL in text.** A laptop cannot scan.
-10. **The QR screen holds the idle timer.** `holdSlideshow` in `onResume`, cleared in `onPause`.
-11. **Sizes come from the panel, not from a model.** `scale = heightPx / 720`, clamped 0.8-2.0.
+3. **Focus zooms.** Idle 0.86, focus 1.12. Size the resting card as `(rowHeight - edgeGap - 2 * rowGap) / 1.12`; otherwise the zoomed card is clipped at the top and bottom. Cards sit flush: a negative right margin of `width * 0.14` closes the idle gap, and the focused card takes `translationZ = 1` so it draws over its neighbours. No shadow, no corner radius.
+4. **Art is the app's banner.** Load `android:banner` from the activity, then from the application. Crop it `CENTER_CROP` full bleed. Use the icon plus label card only when the app ships no banner.
+5. **The clock has no card.** A blurred copy of the wallpaper corner, masked by two linear alpha gradients. No rectangle. Greeting by hour in title case, 12-hour time with a small `AM`/`PM` span, then the date.
+6. **Top buttons are transparent.** Equal size, zero padding, rounded-square highlight only on focus.
+7. **Settings gets a tile.** After the stock launcher is gone, nothing else exposes the system settings app.
+8. **Labels get room.** Fallback cards budget icon plus label plus padding, and set `includeFontPadding(false)`.
+9. **Landscape fills, portrait is letterboxed.** `CENTER_CROP` versus `FIT_CENTER`, chosen per bitmap. Never rotate.
+10. **The QR screen is one big code plus the URL in text.** A laptop cannot scan.
+11. **The QR screen holds the idle timer.** `holdSlideshow` in `onResume`, cleared in `onPause`.
+12. **Sizes come from the panel, not from a model.** `scale = heightPx / 720`, clamped 0.8-2.0.
+13. **No `letterSpacing`, no emoji.** Mi TV firmware drops every word after the first when letter spacing is set, and never paints an emoji in a `TextView`. Use plain title case text.
 
 ## Files
 
 | Path | What it is |
 | --- | --- |
-| `app/src/` | Seven Kotlin classes: `MainActivity`, `SlideshowActivity`, `SendActivity`, `PhotoServer`, `PhotoStore`, `QrCode`, `BootReceiver` |
+| `app/src/` | `MainActivity` (lifecycle, timers) plus `ui/` (`LauncherScreen`, `WallpaperView`, `ClockView`, `AppRowView`, `Ui`), `data/` (`AppCatalog`, `AppEntry`), `util/` (`Greeting`), and the existing `SlideshowActivity`, `SendActivity`, `PhotoServer`, `PhotoStore`, `QrCode`, `BootReceiver` |
 | `app/assets/` | Phone page, web manifest, icons |
 | `app/build.sh` | `aapt2` -> `kotlinc` -> R8 -> `zipalign` -> `apksigner` |
 | `app/foyer.apk` | Prebuilt, debug-signed, matches `src/` |

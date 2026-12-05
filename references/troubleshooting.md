@@ -130,13 +130,13 @@ Or on the TV: Settings -> Apps -> Foyer -> All files access.
 
 Cause: tile height smaller than `padding + icon + label margin + label`. The row also had bottom padding.
 
-Fix: budget the heights (`rowHeight - dp(18)` for the tile, 8 dp padding, icon 38%, `includeFontPadding(false)`) and re-check with a screenshot.
+Fix: budget the heights (`rowHeight - dp(24)` for the card, `includeFontPadding(false)`) and re-check with a screenshot.
 
 ## 11. Highlighted tile clipped by the row edges
 
 Cause: the focus animation scaled above the resting size inside a clipping parent.
 
-Fix: resting scale 0.94, focus scale 1.0, and `setClipChildren(false)` on the root, the `HorizontalScrollView`, the row and the bar.
+Fix: `setClipChildren(false)` on the root, the `HorizontalScrollView`, the row and the bar. The card itself zooms by design: idle 0.86, focus 1.12, with `translationZ` on the focused card.
 
 ## 12. Clock card looked like a floating box
 

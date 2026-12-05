@@ -65,9 +65,10 @@ Removed on this TV: all Xiaomi telemetry, PatchWall, Play Movies/Games, recommen
 
 Layout constants worth keeping:
 
-- Sizes follow the panel: `scale = heightPx / 720` (clamped 0.8-2.0) for text and buttons, `rowHeight = max(19% of height, dp(72))`, tile height `rowHeight - dp(18)`.
-- Tiles: padding 8 dp, icon 38% of row height, label 12 sp, `includeFontPadding=false`, idle scale 0.94.
-- Clock: 50 sp light, date 16 sp, both with `setShadowLayer`.
+- Sizes follow the panel: `scale = heightPx / 720` (clamped 0.8-2.0) for text and buttons, `rowHeight = max(20% of height, dp(72))`, card height `(rowHeight - 10dp - 2 * 10dp) / 1.12`, ratio 16:9, so the zoom never clips.
+- Cards: full-bleed `android:banner` (`ActivityInfo.loadBanner`, then the application banner, `CENTER_CROP`), square corners, no shadow, idle scale 0.86, focus 1.12, negative right margin `width * 0.14` so idle cards sit flush.
+- Fallback card: 8 dp padding, icon 50% of card height, label 12 sp, `includeFontPadding=false`.
+- Clock: greeting 15 sp, time 62 sp light with the `AM`/`PM` span at 32%, date 16 sp, all with `setShadowLayer`. Never set `letterSpacing` on this firmware.
 - Corner blur: 72% x 62% of the screen, built from a 1/18 downscale, then masked with two linear alpha gradients and tinted with two more.
 - Top buttons: 56 dp, transparent, rounded-square focus.
 - Photo scale: `CENTER_CROP` when width >= height, `FIT_CENTER` otherwise. Same rule on the wallpaper and in the slideshow.
