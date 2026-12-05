@@ -30,6 +30,17 @@ need() {
   command -v "$1" >/dev/null 2>&1 || die "missing '$1'. ${2:-Install it and retry.}"
 }
 
+# valid_pkg NAME -> dies unless the name is a safe Android package id.
+# The name goes to `adb shell`, which joins its words into one device command,
+# so a value with ; or $ would run on the TV.
+valid_pkg() {
+  case "$1" in
+    ""|*[!A-Za-z0-9._]*) die "invalid package name: $1" ;;
+  esac
+  printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' \
+    || die "invalid package name: $1"
+}
+
 # --- adb --------------------------------------------------------------------
 # aadb SERIAL ARGS...  -> adb against one device, CR stripped
 aadb() {

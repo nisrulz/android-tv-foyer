@@ -13,8 +13,19 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SERIAL="${1:-${TV:-}}"
 [ -n "$SERIAL" ] || die "usage: verify.sh <serial>"
 PKG="${PKG:-app.github.nisrulz.foyer.tv}"
+valid_pkg "$PKG"
 FAILED=0
 fail() { bad "$*"; FAILED=$((FAILED + 1)); }
+
+# get PATH CURL_ARGS... -> curl against the TV page, with the token when set.
+get() {
+  local path="$1"; shift
+  if [ -n "${FOYER_TOKEN:-}" ]; then
+    curl -H "X-Foyer-Token: $FOYER_TOKEN" "$@" "http://$IP:$PORT$path"
+  else
+    curl "$@" "http://$IP:$PORT$path"
+  fi
+}
 
 require_device "$SERIAL"
 
@@ -61,9 +72,11 @@ esac
 head1 "HTTP API"
 IP="$(tv_ip "$SERIAL")"
 PORT=""
+TOKEN="${FOYER_TOKEN:-}"
 if [ -n "$IP" ]; then
   for p in 8488 8489 8490 8491 8492 8080; do
-    if curl -fsS -m 3 "http://$IP:$p/count" >/dev/null 2>&1; then PORT="$p"; break; fi
+    CODE="$(curl -s -m 3 -o /dev/null -w '%{http_code}' "http://$IP:$p/")"
+    case "$CODE" in 200|401) PORT="$p"; break ;; esac
   done
 fi
 if [ -z "$PORT" ]; then
@@ -72,24 +85,33 @@ if [ -z "$PORT" ]; then
   hint "  adb -s $SERIAL shell am force-stop $PKG; adb -s $SERIAL shell input keyevent 3"
 else
   ok "server on http://$IP:$PORT"
+  if [ -n "$TOKEN" ]; then WANT=200; else WANT=401; fi
   for path in / /photos.json /settings.json; do
-    CODE="$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://$IP:$PORT$path")"
-    if [ "$CODE" = "200" ]; then ok "GET $path 200"; else fail "GET $path $CODE"; fi
+    CODE="$(get "$path" -s -m 5 -o /dev/null -w '%{http_code}')"
+    if [ "$CODE" = "$WANT" ]; then
+      ok "GET $path $CODE"
+    else
+      fail "GET $path $CODE (wanted $WANT)"
+    fi
   done
-  NAME="$(curl -fsS -m 5 "http://$IP:$PORT/photos.json" 2>/dev/null \
-    | tr -d '\n' | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
-  if [ -n "$NAME" ]; then
-    ENC="$(printf '%s' "$NAME" | sed 's/ /%20/g')"
-    CODE="$(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://$IP:$PORT/thumb?name=$ENC")"
-    if [ "$CODE" = "200" ]; then ok "thumbnail of '$NAME' 200"; else fail "thumbnail of '$NAME' $CODE"; fi
+  if [ -z "$TOKEN" ]; then
+    hint "the photo list and thumbnails are locked. Set FOYER_TOKEN to the k= value in the TV link."
   else
-    warn "no photos yet, thumbnail check skipped"
+    NAME="$(get /photos.json -fsS -m 5 2>/dev/null \
+      | tr -d '\n' | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+    if [ -n "$NAME" ]; then
+      ENC="$(printf '%s' "$NAME" | sed 's/ /%20/g')"
+      CODE="$(get "/thumb?name=$ENC" -s -m 10 -o /dev/null -w '%{http_code}')"
+      if [ "$CODE" = "200" ]; then ok "thumbnail of '$NAME' 200"; else fail "thumbnail of '$NAME' $CODE"; fi
+    else
+      warn "no photos yet, thumbnail check skipped"
+    fi
+    RAW="$(get /photos.json -fsS -m 5 2>/dev/null)"
+    case "$RAW" in
+      \[*\]) ok "photos.json parses" ;;
+      *) fail "photos.json is not a JSON array: ${RAW:0:60}" ;;
+    esac
   fi
-  RAW="$(curl -fsS -m 5 "http://$IP:$PORT/photos.json" 2>/dev/null)"
-  case "$RAW" in
-    \[*\]) ok "photos.json parses" ;;
-    *) fail "photos.json is not a JSON array: ${RAW:0:60}" ;;
-  esac
 fi
 
 head1 "Screen"

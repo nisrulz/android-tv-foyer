@@ -18,6 +18,7 @@ SERIAL="${1:-${TV:-}}"
 BUILD=0
 [ "${2:-}" = "--build" ] && BUILD=1
 PKG="${PKG:-app.github.nisrulz.foyer.tv}"
+valid_pkg "$PKG"
 APK="${APK:-$HERE/../app/foyer.apk}"
 
 require_device "$SERIAL"

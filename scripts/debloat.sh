@@ -52,6 +52,9 @@ while IFS= read -r pkg; do
   case "$pkg" in ""|\#*) continue ;; esac
   pkg="$(printf '%s' "$pkg" | tr -d '[:space:]')"
   [ -n "$pkg" ] || continue
+  if ! printf '%s' "$pkg" | grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$'; then
+    die "invalid package name '$pkg' in $LIST. Nothing was changed."
+  fi
   if printf '%s' "$pkg" | grep -Eq "$PROTECTED"; then
     die "refusing to remove protected package '$pkg'. Nothing was changed. Edit the list."
   fi

@@ -14,6 +14,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 SERIAL="${1:-${TV:-127.0.0.1:5555}}"
 PKG="${PKG:-app.github.nisrulz.foyer.tv}"
+valid_pkg "$PKG"
 HOST="${SERIAL%%:*}"
 FAILED=0
 fail() { bad "$*"; FAILED=$((FAILED + 1)); }
@@ -103,7 +104,8 @@ if [ -z "$IP" ]; then
 else
   PORT=""
   for p in 8488 8489 8490 8491 8492 8080; do
-    if curl -fsS -m 3 "http://$IP:$p/count" >/dev/null 2>&1; then PORT="$p"; break; fi
+    CODE="$(curl -s -m 3 -o /dev/null -w '%{http_code}' "http://$IP:$p/")"
+    case "$CODE" in 200|401) PORT="$p"; break ;; esac
   done
   if [ -z "$PORT" ]; then
     fail "no photo server answering on $IP"
@@ -111,8 +113,12 @@ else
     hint "port is saved in foyer.xml as 'port'; first run tries 8488"
   else
     ok "http://$IP:$PORT answers"
-    say "photos      $(curl -fsS -m 3 "http://$IP:$PORT/count" 2>/dev/null)"
-    say "timer ms    $(curl -fsS -m 3 "http://$IP:$PORT/settings.json" 2>/dev/null)"
+    if [ -n "${FOYER_TOKEN:-}" ]; then
+      say "photos      $(curl -fsS -m 3 -H "X-Foyer-Token: $FOYER_TOKEN" "http://$IP:$PORT/count" 2>/dev/null)"
+      say "timer ms    $(curl -fsS -m 3 -H "X-Foyer-Token: $FOYER_TOKEN" "http://$IP:$PORT/settings.json" 2>/dev/null)"
+    else
+      hint "set FOYER_TOKEN to read the photo count and timer; the QR link on the TV holds it"
+    fi
     if aadb "$SERIAL" shell 'ls /sdcard/Pictures/Slideshow' 2>/dev/null | grep -qiE '\.(jpg|jpeg|png|webp|bmp)$'; then
       ok "slideshow folder has images"
     else
